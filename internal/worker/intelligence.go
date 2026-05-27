@@ -158,28 +158,10 @@ func (w *Worker) getJSON(ctx context.Context, url string, target interface{}) er
 }
 
 func (w *Worker) fetchHNMentions(ctx context.Context, cveID string) (int, []map[string]string, error) {
-	encodedID := url.QueryEscape(cveID)
-	hnURL := fmt.Sprintf("https://hn.algolia.com/api/v1/search?query=%s&tags=story", encodedID)
-
-	var hnResp struct {
-		NbHits int `json:"nbHits"`
-		Hits   []struct {
-			Title    string `json:"title"`
-			ObjectID string `json:"objectID"`
-		} `json:"hits"`
+	if w.HNClient == nil {
+		return 0, nil, fmt.Errorf("HNClient not initialized")
 	}
-
-	if err := w.getJSON(ctx, hnURL, &hnResp); err != nil {
-		return 0, nil, err
-	}
-
-	links := []map[string]string{}
-	for _, hit := range hnResp.Hits {
-		hnLink := fmt.Sprintf("https://news.ycombinator.com/item?id=%s", hit.ObjectID)
-		links = append(links, map[string]string{"title": hit.Title, "url": hnLink})
-	}
-
-	return hnResp.NbHits, links, nil
+	return w.HNClient.FetchMentions(ctx, cveID)
 }
 
 func (w *Worker) fetchRedditMentions(ctx context.Context, cveID string) (int, []map[string]string, error) {
