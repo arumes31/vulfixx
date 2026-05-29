@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -119,15 +121,32 @@ func (w *Worker) processIntelligence(ctx context.Context) error {
 }
 
 func (w *Worker) updateSocialSentiment(ctx context.Context, c *models.CVE) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	wg.Add(2)
+
 	// Hacker News Mentions
-	if count, _, err := w.fetchHNMentions(ctx, c.CVEID); err == nil {
-		c.OSINTData["hn_mentions"] = count
-	}
+	go func() {
+		defer wg.Done()
+		if count, _, err := w.fetchHNMentions(ctx, c.CVEID); err == nil {
+			mu.Lock()
+			c.OSINTData["hn_mentions"] = count
+			mu.Unlock()
+		}
+	}()
 
 	// Reddit Mentions
-	if count, _, err := w.fetchRedditMentions(ctx, c.CVEID); err == nil {
-		c.OSINTData["reddit_mentions"] = count
-	}
+	go func() {
+		defer wg.Done()
+		if count, _, err := w.fetchRedditMentions(ctx, c.CVEID); err == nil {
+			mu.Lock()
+			c.OSINTData["reddit_mentions"] = count
+			mu.Unlock()
+		}
+	}()
+
+	wg.Wait()
 
 	// Sentiment Score Calculation (Simplified Heat Score)
 	hnCount, _ := c.OSINTData["hn_mentions"].(int)
@@ -174,6 +193,10 @@ func (w *Worker) fetchHNMentions(ctx context.Context, cveID string) (int, []map[
 	if w.HNClient == nil {
 		return 0, nil, fmt.Errorf("HNClient not initialized")
 	}
+	w.initLimiters()
+	if err := w.HNLimiter.Wait(ctx); err != nil {
+		return 0, nil, err
+	}
 	return w.HNClient.FetchMentions(ctx, cveID)
 }
 
@@ -182,6 +205,10 @@ func (w *Worker) fetchRedditMentions(ctx context.Context, cveID string) (int, []
 		return 0, nil, fmt.Errorf("invalid CVE ID: %s", cveID)
 	}
 
+	w.initLimiters()
+	if err := w.RedditLimiter.Wait(ctx); err != nil {
+		return 0, nil, err
+	}
 	encodedID := url.QueryEscape(cveID)
 	redditURL := fmt.Sprintf("https://www.reddit.com/search.json?q=%s&sort=new&limit=10", encodedID)
 
