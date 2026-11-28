@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc">
+  <title id="title">Vulfixx</title>
+  <desc id="desc">Vulfixx, a self-hosted CVE tracker. CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter such as severity greater than 8 and EPSS greater than 0.1, and matching threats go out as email digests, webhooks and RSS feeds.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#424655"/>
+    </marker>
+  </defs>
+
+  <!-- Palette from input.css @theme: background, surface, primary, tertiary, on-surface -->
+  <rect width="1200" height="380" rx="24" fill="#10141a"/>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="56" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" letter-spacing="3" fill="#00daf3">CVE TRACKER · SELF-HOSTED</text>
+    <text x="52" y="166" font-size="80" font-weight="700" letter-spacing="-1" fill="#dfe2eb">Vulfixx</text>
+    <text x="56" y="220" font-size="26" fill="#c2c6d7">New CVEs in, filtered and prioritized</text>
+    <text x="56" y="256" font-size="26" fill="#c2c6d7">alerts out, for the assets you run.</text>
+    <text x="56" y="324" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#8c90a0">Go · PostgreSQL · Redis · Docker</text>
+  </g>
+
+  <g id="pipeline" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20">
+    <!-- sources -->
+    <text x="620" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" letter-spacing="2" fill="#8c90a0">SOURCES</text>
+    <g fill="#1c2026" stroke="#31353c" stroke-width="2">
+      <rect x="620" y="76" width="80" height="44" rx="10"/>
+      <rect x="712" y="76" width="122" height="44" rx="10"/>
+      <rect x="846" y="76" width="86" height="44" rx="10"/>
+      <rect x="944" y="76" width="80" height="44" rx="10"/>
+      <rect x="1036" y="76" width="108" height="44" rx="10"/>
+    </g>
+    <g fill="#dfe2eb" text-anchor="middle">
+      <text x="660" y="105">NVD</text>
+      <text x="773" y="105">CISA KEV</text>
+      <text x="889" y="105">EPSS</text>
+      <text x="984" y="105">OSV</text>
+      <text x="1090" y="105">GitHub</text>
+    </g>
+
+    <g stroke="#424655" stroke-width="2" fill="none">
+      <path d="M882 124V160" marker-end="url(#arrow)"/>
+    </g>
+
+    <!-- filter -->
+    <rect x="620" y="166" width="524" height="64" rx="12" fill="#0a0e14" stroke="#00daf3" stroke-width="2"/>
+    <text x="644" y="206" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" fill="#00daf3">severity &gt; 8 &amp;&amp; epss &gt; 0.1</text>
+    <text x="1120" y="206" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#8c90a0">FILTER</text>
+
+    <g stroke="#424655" stroke-width="2" fill="none">
+      <path d="M882 234V270" marker-end="url(#arrow)"/>
+    </g>
+
+    <!-- alerts -->
+    <g fill="#1c2026" stroke="#d77900" stroke-width="2">
+      <rect x="620" y="276" width="190" height="44" rx="10"/>
+      <rect x="822" y="276" width="140" height="44" rx="10"/>
+      <rect x="974" y="276" width="170" height="44" rx="10"/>
+    </g>
+    <g fill="#ffb778" text-anchor="middle">
+      <text x="715" y="305">Email digest</text>
+      <text x="892" y="305">Webhook</text>
+      <text x="1059" y="305">RSS feed</text>
+    </g>
+    <text x="620" y="350" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" letter-spacing="2" fill="#8c90a0">ALERTS</text>
+  </g>
+</svg>
