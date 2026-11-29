@@ -241,7 +241,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 
 		slog.Info("Worker: [NVD] Successfully upserted batch of CVEs", "batch_size", len(nvdResp.Vulnerabilities), "processed", startIndex+len(nvdResp.Vulnerabilities), "total", nvdResp.TotalResults)
 
-		if isBackfill {
+		if isBackfill && !failed { // after a failure, resume from the last fully saved page
 			w.updateBackfillProgress(ctx, startIndex)
 		}
 
@@ -442,8 +442,8 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 		}
 	}
 
-	model.Vendor = vendor
-	model.Product = product
+	model.Vendor = truncateRunes(vendor, maxNameLen)
+	model.Product = truncateRunes(product, maxNameLen)
 	// GetAffectedProducts prefers CPE data and drops the LLM products; add them back.
 	llmProducts := model.AffectedProducts
 	model.AffectedProducts = model.GetAffectedProducts()
@@ -452,6 +452,18 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 	}
 
 	return llmSuccess, llmErr
+}
+
+// maxNameLen is the size of the VARCHAR(255) cves.vendor/product columns. LLM
+// output is unbounded, and one over-long value would fail its upsert on every
+// sync and hold the NVD cursor.
+const maxNameLen = 255
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // mergeAffectedProductsSQL returns a SQL expression merging incoming affected

@@ -161,6 +161,7 @@ func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, t
 			}
 		}
 
+		vendor, product = truncateRunes(vendor, maxNameLen), truncateRunes(product, maxNameLen)
 		affected := c.GetAffectedProducts()
 		// If we extracted products via LLM, add them to affected_products
 		for _, p := range extractedProducts {
