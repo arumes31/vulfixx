@@ -267,9 +267,10 @@ func TestLogin_InFlightAttemptCountsAgainstLimit(t *testing.T) {
 		WillReturnError(errors.New("no rows"))
 
 	done := make(chan struct{})
+	var first *httptest.ResponseRecorder
 	go func() {
 		defer close(done)
-		postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
+		first = postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
 	}()
 	for i := 0; i < 50; i++ {
 		if n, _ := app.Redis.Get(ctx, ipKey).Int(); n >= loginIPMaxFailures {
@@ -280,8 +281,15 @@ func TestLogin_InFlightAttemptCountsAgainstLimit(t *testing.T) {
 
 	rr := postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
 	<-done
-	if !strings.Contains(rr.Body.String(), "Too many attempts") {
-		t.Errorf("second concurrent attempt must be rejected while the first is in flight")
+	// Only one slot was left, so exactly one of the two concurrent guesses may run.
+	limited := 0
+	for _, r := range []*httptest.ResponseRecorder{first, rr} {
+		if strings.Contains(r.Body.String(), "Too many attempts") {
+			limited++
+		}
+	}
+	if limited != 1 {
+		t.Errorf("expected exactly one of two concurrent attempts to be rejected, got %d", limited)
 	}
 }
 
