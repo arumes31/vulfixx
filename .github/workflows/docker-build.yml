@@ -163,7 +163,7 @@ jobs:
       - name: Run Gosec Security Scanner
         run: |
           export PATH="$GOPATH/bin:$PATH"
-          gosec ./...
+          gosec -exclude-dir=.go -exclude-dir=.gocache ./...
 
   govul:
     name: Govul (Vulnerability Check)
