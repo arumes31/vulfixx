@@ -328,11 +328,11 @@ The codebase has undergone a comprehensive security audit (April 2026) using aut
 
 ### Automated Checks & CI Performance
 The CI pipeline automatically runs:
-- `golangci-lint`: High-performance linting with persistent build and tool caching.
+- `golangci-lint`: Linting with cached build and tool binaries.
 - `gosec`: Vulnerability scanning and static security analysis with binary caching.
-- `go test`: Parallelized unit and integration test suite with template cloning and Redis connection pooling.
+- `go test`: Unit and integration test suite with the race detector; web tests reuse parsed templates and one in-memory Redis.
 - `govulncheck` & `osv-scanner`: Dependency vulnerability scans with cached tool binaries.
-- `Docker Build & Push`: Decoupled pipeline with Trivy vulnerability scanning.
+- `Docker Build & Push`: Runs after all checks pass and scans the image with Trivy.
 
 To run checks locally before pushing:
 ```bash
