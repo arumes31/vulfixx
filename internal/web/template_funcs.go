@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -342,6 +343,8 @@ func (a *App) InitTemplatesWithFuncs() error {
 		}
 		tmpl, err := template.New(name).Funcs(funcs).ParseFiles(baseFile, file)
 		if err != nil {
+			// Keep starting up with the other pages, but make the broken one visible.
+			slog.Error("Failed to parse template, page will be unavailable", "template", name, "error", err)
 			continue
 		}
 		a.TemplateMu.Lock()
