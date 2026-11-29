@@ -21,13 +21,24 @@ import (
 var regexCache sync.Map
 
 func getKeywordRegex(keyword string) *regexp.Regexp {
-	pattern := `(?i)\b` + regexp.QuoteMeta(keyword) + `\b`
+	// \b only works next to a word character; "C++" or ".NET" would never match otherwise.
+	pattern := `(?i)` + regexp.QuoteMeta(keyword)
+	if keyword != "" && isWordByte(keyword[0]) {
+		pattern = `(?i)\b` + regexp.QuoteMeta(keyword)
+	}
+	if keyword != "" && isWordByte(keyword[len(keyword)-1]) {
+		pattern += `\b`
+	}
 	if val, ok := regexCache.Load(pattern); ok {
 		return val.(*regexp.Regexp)
 	}
 	re := regexp.MustCompile(pattern)
 	regexCache.Store(pattern, re)
 	return re
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 const maxPatternLen = 2000
@@ -227,7 +238,8 @@ func matchCVE(cve *models.CVE, sub models.UserSubscription) bool {
 // The evaluator fails closed: any malformed term, unknown variable/operator, or
 // invalid regex causes the whole filter to reject the CVE.
 func evaluateComplexFilter(logic string, cve *models.CVE) bool {
-	logic = strings.TrimSpace(strings.ToLower(logic))
+	// Not lowercased: the regex pattern must keep its case (\D vs \d); keywords are compared case-insensitively in parseFilterTerm.
+	logic = strings.TrimSpace(logic)
 	if logic == "" {
 		return true
 	}
@@ -243,7 +255,7 @@ func evaluateComplexFilter(logic string, cve *models.CVE) bool {
 // layer can reject malformed input at write time. It returns nil for an empty
 // filter. A non-nil error describes the first structural problem found.
 func ValidateComplexFilter(logic string) error {
-	logic = strings.TrimSpace(strings.ToLower(logic))
+	logic = strings.TrimSpace(logic)
 	if logic == "" {
 		return nil
 	}
@@ -334,25 +346,22 @@ func evalFilterTokens(tokens []string, cve *models.CVE) (bool, bool) {
 // parseFilterTerm parses a single term starting at index i and returns its
 // boolean value, the number of tokens consumed, and whether parsing succeeded.
 func parseFilterTerm(tokens []string, i int, cve *models.CVE) (value bool, consumed int, ok bool) {
-	tok := tokens[i]
+	tok := strings.ToLower(tokens[i])
 
 	// A "regex:" term greedily consumes the remainder of the expression as the
 	// pattern (patterns may contain spaces), so it must be the final term.
 	if strings.HasPrefix(tok, "regex:") {
 		consumed = len(tokens) - i
-		var pattern string
-		if tok == "regex:" {
-			pattern = strings.Join(tokens[i+1:], " ")
-		} else {
-			pattern = strings.TrimPrefix(tok, "regex:")
-			if i+1 < len(tokens) {
-				pattern += " " + strings.Join(tokens[i+1:], " ")
-			}
+		// Take the pattern from the original token so its case is preserved.
+		pattern := tokens[i][len("regex:"):]
+		if i+1 < len(tokens) {
+			pattern = strings.TrimSpace(pattern + " " + strings.Join(tokens[i+1:], " "))
 		}
 		if pattern == "" {
 			return true, consumed, true // empty pattern imposes no constraint
 		}
-		re, err := getPatternRegex(pattern)
+		// (?i) keeps the case-insensitive matching filters relied on before.
+		re, err := getPatternRegex("(?i)" + pattern)
 		if err != nil {
 			slog.Error("Complex filter regex error", "pattern", pattern, "error", err)
 			return false, consumed, false // fail closed
@@ -391,7 +400,7 @@ func parseFilterTerm(tokens []string, i int, cve *models.CVE) (value bool, consu
 		res, ok := compareFloat(float64(cve.GitHubPoCCount), op, float64(v))
 		return res, consumed, ok
 	case "cisa":
-		want := valTok == "true"
+		want := strings.EqualFold(valTok, "true")
 		switch op {
 		case "==", "=":
 			return cve.CISAKEV == want, consumed, true

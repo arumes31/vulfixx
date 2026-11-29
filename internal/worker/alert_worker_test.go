@@ -481,3 +481,47 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 		t.Errorf("there were unfulfilled expectations: %s", err)
 	}
 }
+
+func TestKeywordRegex_NonWordEdges(t *testing.T) {
+	cases := []struct {
+		keyword, text string
+		want          bool
+	}{
+		{"C++", "A flaw in the C++ runtime library", true},
+		{".NET", "Affects .NET Framework 4.8", true},
+		{"node.js", "Node.js before 20.1 is affected", true},
+		{"test", "A testing framework flaw", false},
+		{"test", "A test flaw", true},
+	}
+	for _, c := range cases {
+		if got := getKeywordRegex(c.keyword).MatchString(c.text); got != c.want {
+			t.Errorf("getKeywordRegex(%q).MatchString(%q) = %v, want %v", c.keyword, c.text, got, c.want)
+		}
+	}
+}
+
+func TestComplexFilter_RegexKeepsOriginalPattern(t *testing.T) {
+	cve := &models.CVE{Description: "Apache HTTP Server", CVSSScore: 9.8, CISAKEV: true}
+	digits := &models.CVE{Description: "12345"}
+	cases := []struct {
+		logic string
+		cve   *models.CVE
+		want  bool
+	}{
+		{"regex: Apache", cve, true},
+		{"regex: apache http", cve, true},
+		{"REGEX: Apache", cve, true},
+		{"CISA = TRUE && regex: Server$", cve, true},
+		// \D must keep its meaning (non-digit); lowercasing turned it into \d.
+		{`regex: \D`, digits, false},
+		{`regex: ^\d+$`, digits, true},
+	}
+	for _, c := range cases {
+		if got := evaluateComplexFilter(c.logic, c.cve); got != c.want {
+			t.Errorf("evaluateComplexFilter(%q) = %v, want %v", c.logic, got, c.want)
+		}
+		if err := ValidateComplexFilter(c.logic); err != nil {
+			t.Errorf("ValidateComplexFilter(%q) = %v, want nil", c.logic, err)
+		}
+	}
+}
