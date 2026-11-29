@@ -109,7 +109,6 @@ func TestWorker_StartAndPeriodics(t *testing.T) {
 
 		w.startHealthCheckPeriodically(ctx)
 
-		w.startWeeklySummaryTask(ctx)
 		w.startIntelligenceEnrichmentTask(ctx)
 		w.syncIntelligencePeriodically(ctx)
 

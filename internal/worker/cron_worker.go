@@ -5,71 +5,12 @@ import (
 	"cve-tracker/internal/config"
 	"cve-tracker/internal/llm"
 	"cve-tracker/internal/models"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 )
-
-func (w *Worker) runWeeklySummaryWithLock(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	tx, err := w.Pool.Begin(ctx)
-	if err != nil {
-		slog.Error("Worker: [CRON] Failed to begin transaction for weekly summary", "error", err)
-		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var locked bool
-	// 55667788 is an arbitrary lock ID for weekly summary
-	err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(55667788)").Scan(&locked)
-	if err != nil || !locked {
-		return
-	}
-
-	var lastRunStr string
-	err = tx.QueryRow(ctx, "SELECT value FROM sync_state WHERE key = 'weekly_summary_last_run'").Scan(&lastRunStr)
-	shouldRun := false
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			shouldRun = true
-		} else {
-			slog.Error("Worker: [CRON] Error querying last run for weekly summary", "error", err)
-		}
-	} else {
-		lastRun, err := time.Parse(time.RFC3339, lastRunStr)
-		if err != nil {
-			slog.Error("Worker: [CRON] Error parsing lastRunStr", "value", lastRunStr, "error", err)
-			shouldRun = true
-		} else if time.Since(lastRun) > (6 * 24 * time.Hour) {
-			shouldRun = true
-		}
-	}
-
-	if shouldRun {
-		slog.Info("Worker: [CRON] Executing weekly summary run...")
-		// Only record the run (and commit) if delivery actually succeeded;
-		// otherwise roll back so the next cycle retries.
-		if err := w.sendWeeklySummaries(ctx); err != nil {
-			slog.Error("Worker: [CRON] Weekly summary delivery failed, not recording run", "error", err)
-			return
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO sync_state (key, value, updated_at) VALUES ('weekly_summary_last_run', $1, NOW()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = NOW()", time.Now().Format(time.RFC3339))
-		if err != nil {
-			slog.Error("Worker: [CRON] Failed to update sync state for weekly summary", "error", err)
-			return
-		}
-		if err := tx.Commit(ctx); err != nil {
-			slog.Error("Worker: [CRON] Failed to commit weekly summary transaction", "error", err)
-			return
-		}
-		slog.Info("Worker: [CRON] Weekly summary run complete.")
-	}
-}
 
 func (w *Worker) startIntelligenceEnrichmentTask(ctx context.Context) {
 	slog.Info("Worker: [CRON] Intelligence enrichment task started")
@@ -259,40 +200,4 @@ func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, t
 	if count > 0 {
 		slog.Info("Worker: [CRON] Intelligence enrichment complete", "count", count, "llm_count", llmCount, "heuristic_count", heuristicCount, "duration", time.Since(start))
 	}
-}
-
-func (w *Worker) startWeeklySummaryTask(ctx context.Context) {
-	slog.Info("Worker: [CRON] Weekly summary task started")
-	if ctx.Err() != nil {
-		slog.Info("Worker: [CRON] Weekly summary task shutting down")
-		return
-	}
-	ticker := w.TickerFactory(7 * 24 * time.Hour)
-	defer ticker.Stop()
-
-	// Initial run attempt
-	w.runWeeklySummaryWithLock(ctx)
-
-	for {
-		select {
-		case <-ctx.Done():
-			slog.Info("Worker: [CRON] Weekly summary task shutting down")
-			return
-		case <-ticker.Chan():
-			w.runWeeklySummaryWithLock(ctx)
-		}
-	}
-}
-
-func (w *Worker) sendWeeklySummaries(ctx context.Context) error {
-	slog.Info("Worker: [CRON] Starting weekly summaries distribution...")
-	start := time.Now()
-	// Abort (and signal the caller not to record the run) if the context was
-	// cancelled before delivery could happen.
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// Implementation logic for weekly summaries
-	slog.Info("Worker: [CRON] Weekly summaries distribution complete.", "duration", time.Since(start))
-	return nil
 }

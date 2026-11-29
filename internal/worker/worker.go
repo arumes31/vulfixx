@@ -129,7 +129,6 @@ func (w *Worker) Start(ctx context.Context) {
 		runTask(w.startEmailRetryPoller)
 	}
 
-	runTask(w.startWeeklySummaryTask)
 	runTask(w.startIntelligenceEnrichmentTask)
 
 	slog.Info("Worker: All background goroutines started.")
