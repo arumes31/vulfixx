@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/hibiken/asynq"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -70,6 +71,7 @@ func TestWorker_processAlerts_Coverage(t *testing.T) {
 	data, _ := json.Marshal(cve)
 
 	// We expect evaluateSubscriptions to be called for the valid item, which does a query
+	expectCVEReload(mock, &cve)
 	mock.ExpectQuery("SELECT user_id FROM alert_history WHERE cve_id =").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
 	mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "keyword", "min_severity", "webhook_url", "enable_email", "enable_webhook", "filter_logic", "email"}))
 	mock.ExpectQuery("SELECT ak.keyword, a.user_id").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"keyword", "user_id", "email", "name"}))
@@ -123,6 +125,7 @@ func TestWorkerAlert_EvaluateSubscriptions(t *testing.T) {
 			CVSSScore:   8.0,
 		}
 
+		expectCVEReload(mock, cve)
 		mock.ExpectQuery("SELECT user_id FROM alert_history WHERE cve_id =").
 			WithArgs(cve.ID).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
@@ -134,9 +137,13 @@ func TestWorkerAlert_EvaluateSubscriptions(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"keyword", "user_id", "email", "name"}).
 				AddRow("wordpress", 1, "user@example.com", "My Site"))
 
-		mock.ExpectExec("INSERT INTO alert_history").WithArgs(1, 1).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		expectClaim(mock, 1, 1, 10)
+		// Asset alerts carry the real user id into the delivery log (was 0).
+		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(1, 0, 1, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
-		w.evaluateSubscriptions(ctx, cve)
+		if err := w.evaluateSubscriptions(ctx, cve); err != nil {
+			t.Fatalf("evaluateSubscriptions: %v", err)
+		}
 
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
@@ -348,7 +355,12 @@ func TestWorkerAlert_ProcessUserBuffer(t *testing.T) {
 
 		rdb.RPush(context.Background(), key, data1, data2)
 
-		w.processUserBuffer(context.Background(), userID)
+		if err := w.processUserBuffer(context.Background(), userID); err != nil {
+			t.Fatalf("processUserBuffer: %v", err)
+		}
+		if n := w.Mailer.(*EmailSenderMock).Count; n != 1 {
+			t.Errorf("digest emails sent = %d, want 1", n)
+		}
 
 		llen, _ := rdb.LLen(context.Background(), key).Result()
 		if llen != 0 {
@@ -404,80 +416,268 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 	email := "user@example.com"
 	assetName := "test-asset"
 	sub := models.UserSubscription{ID: 1, UserID: userID}
+	floodKey := fmt.Sprintf("flood_protection:%d", userID)
+	floodCount := func() int { n, _ := rdb.Get(ctx, floodKey).Int(); return n }
 
 	t.Run("cached_already_notified", func(t *testing.T) {
 		cve := &models.CVE{ID: 1, CVEID: "CVE-TEST"}
-		cache := map[int]bool{userID: true}
-		got := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, cache)
-		if got != false {
-			t.Errorf("expected false, got %v", got)
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, map[int]bool{userID: true})
+		if got || err != nil {
+			t.Errorf("got (%v, %v), want (false, nil)", got, err)
 		}
 	})
 
-	t.Run("db_already_notified", func(t *testing.T) {
+	t.Run("already_claimed_does_not_send", func(t *testing.T) {
+		rdb.Set(ctx, floodKey, 0, 0)
 		cve := &models.CVE{ID: 2, CVEID: "CVE-TEST-2"}
-		mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
+		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"id"}))
 
-		got := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
-		if got != false {
-			t.Errorf("expected false, got %v", got)
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err != nil {
+			t.Errorf("got (%v, %v), want (false, nil)", got, err)
+		}
+		if n := floodCount(); n != 0 {
+			t.Errorf("flood count = %d, want 0", n)
 		}
 	})
 
 	t.Run("flood_protection", func(t *testing.T) {
 		cve := &models.CVE{ID: 3, CVEID: "CVE-TEST-3"}
-		mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
+		rdb.Set(ctx, floodKey, 50, 0) // Incr makes it 51
 
-		// Simulate flood count = 50, so Incr makes it 51
-		rdb.Set(ctx, fmt.Sprintf("flood_protection:%d", userID), 50, 0)
-
-		got := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
-		if got != false {
-			t.Errorf("expected false, got %v", got)
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err != nil {
+			t.Errorf("got (%v, %v), want (false, nil)", got, err)
 		}
 	})
 
-	t.Run("fetch_cve_fails", func(t *testing.T) {
-		// Empty CVEID triggers DB fetch
-		cve := &models.CVE{ID: 4, CVEID: ""}
-		mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
+	t.Run("claim_error_is_returned", func(t *testing.T) {
+		rdb.Set(ctx, floodKey, 0, 0)
+		cve := &models.CVE{ID: 4, CVEID: "CVE-TEST-4"}
+		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnError(fmt.Errorf("db error"))
 
-		// Reset flood count to 0 so it increments to 1
-		rdb.Set(ctx, fmt.Sprintf("flood_protection:%d", userID), 0, 0)
-
-		mock.ExpectQuery("SELECT cve_id, COALESCE\\(description").WithArgs(cve.ID).WillReturnError(fmt.Errorf("db error"))
-
-		got := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
-		if got != false {
-			t.Errorf("expected false, got %v", got)
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err == nil {
+			t.Errorf("got (%v, %v), want (false, error)", got, err)
 		}
-
-		// Ensure flood count was decremented back to 0
-		count, _ := rdb.Get(ctx, fmt.Sprintf("flood_protection:%d", userID)).Int()
-		if count != 0 {
-			t.Errorf("expected flood count 0, got %d", count)
+		if n := floodCount(); n != 0 {
+			t.Errorf("flood count = %d, want 0", n)
 		}
 	})
 
 	t.Run("success_path", func(t *testing.T) {
 		cve := &models.CVE{ID: 5, CVEID: "CVE-TEST-5"}
-		mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
-
-		// Setup for w.bufferAlert to succeed
+		sub := sub
 		sub.AggregationMode = "instant"
-		sub.EnableEmail = true // Enable email to ensure hasAnySuccess becomes true
+		sub.EnableEmail = true
 
+		expectClaim(mock, userID, cve.ID, 50)
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(userID, sub.ID, cve.ID, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
-		mock.ExpectExec("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if !got || err != nil {
+			t.Errorf("got (%v, %v), want (true, nil)", got, err)
+		}
+	})
 
-		got := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
-		if got != true {
-			t.Errorf("expected true, got %v", got)
+	t.Run("delivery_failure_releases_claim", func(t *testing.T) {
+		rdb.Set(ctx, floodKey, 0, 0)
+		failing := NewWorker(mock, rdb, &EmailSenderMockBlacklist{Err: fmt.Errorf("smtp down")}, http.DefaultClient)
+		cve := &models.CVE{ID: 6, CVEID: "CVE-TEST-6"}
+		sub := sub
+		sub.AggregationMode = "instant"
+		sub.EnableEmail = true
+
+		expectClaim(mock, userID, cve.ID, 60)
+		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(userID, sub.ID, cve.ID, "email", "failure", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectExec("DELETE FROM alert_history WHERE id").WithArgs(60).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+
+		got, err := failing.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err == nil {
+			t.Errorf("got (%v, %v), want (false, error)", got, err)
+		}
+		if n := floodCount(); n != 0 {
+			t.Errorf("flood count = %d, want 0", n)
 		}
 	})
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+// expectCVEReload expects the CVE reload at the start of evaluateSubscriptions.
+func expectCVEReload(mock pgxmock.PgxCommonIface, cve *models.CVE) {
+	mock.ExpectQuery("SELECT cve_id, COALESCE\\(description").WithArgs(cve.ID).WillReturnRows(
+		pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "vector_string", "cisa_kev", "epss_score", "cwe_id", "github_poc_count", "published_date", "references"}).
+			AddRow(cve.CVEID, cve.Description, cve.CVSSScore, "", cve.CISAKEV, cve.EPSSScore, "", cve.GitHubPoCCount, time.Now(), []string{}))
+}
+
+// expectClaim expects a successful claim-first alert_history insert.
+func expectClaim(mock pgxmock.PgxCommonIface, userID, cveID, claimID int) {
+	mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cveID).WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(claimID))
+}
+
+// TestEvaluateSubscriptions_ClaimFirst covers findings fixed together: filters
+// see DB values (not the NVD payload), a history error is returned instead of
+// panicking, an existing claim suppresses a second send, and a failed delivery
+// is returned so the task retries.
+func TestEvaluateSubscriptions_ClaimFirst(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	ctx := context.Background()
+
+	subCols := []string{"id", "user_id", "keyword", "min_severity", "webhook_url", "slack_webhook_url", "teams_webhook_url",
+		"enable_email", "enable_webhook", "enable_slack", "enable_teams", "enable_browser_push", "filter_logic", "aggregation_mode", "email"}
+	subRow := func(filter string) *pgxmock.Rows {
+		return pgxmock.NewRows(subCols).AddRow(7, 3, "", 0.0, "", "", "", true, false, false, false, false, filter, "instant", "u@example.com")
+	}
+	noAssets := func(m pgxmock.PgxPoolIface) {
+		m.ExpectQuery("SELECT ak.keyword, a.user_id").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"keyword", "user_id", "email", "name"}))
+	}
+	// The payload is what NVD sync enqueues: no KEV flag.
+	payload := &models.CVE{ID: 42, CVEID: "CVE-2026-0042", Description: "Remote flaw", CVSSScore: 8.1}
+	inDB := *payload
+	inDB.CISAKEV = true
+
+	t.Run("filter_uses_db_values", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		mailer := &EmailSenderMock{}
+		w := NewWorker(mock, rdb, mailer, http.DefaultClient)
+
+		expectCVEReload(mock, &inDB)
+		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
+		mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(8.1, "Remote flaw").WillReturnRows(subRow("cisa = true"))
+		expectClaim(mock, 3, 42, 1)
+		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(3, 7, 42, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		noAssets(mock)
+
+		if err := w.evaluateSubscriptions(ctx, payload); err != nil {
+			t.Fatalf("evaluateSubscriptions: %v", err)
+		}
+		if mailer.Count != 1 {
+			t.Errorf("emails sent = %d, want 1", mailer.Count)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("history_error_is_returned", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		w := NewWorker(mock, rdb, &EmailSenderMock{}, http.DefaultClient)
+
+		expectCVEReload(mock, &inDB)
+		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnError(fmt.Errorf("db down"))
+
+		if err := w.evaluateSubscriptions(ctx, payload); err == nil {
+			t.Fatal("expected error")
+		}
+	})
+
+	t.Run("existing_claim_does_not_send", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		mailer := &EmailSenderMock{}
+		w := NewWorker(mock, rdb, mailer, http.DefaultClient)
+
+		// A concurrent task claimed the user after this one read the history.
+		expectCVEReload(mock, &inDB)
+		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
+		mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(8.1, "Remote flaw").WillReturnRows(subRow(""))
+		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(3, 42).WillReturnRows(pgxmock.NewRows([]string{"id"}))
+		noAssets(mock)
+
+		if err := w.evaluateSubscriptions(ctx, payload); err != nil {
+			t.Fatalf("evaluateSubscriptions: %v", err)
+		}
+		if mailer.Count != 0 {
+			t.Errorf("emails sent = %d, want 0", mailer.Count)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("delivery_failure_is_returned", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		w := NewWorker(mock, rdb, &EmailSenderMockBlacklist{Err: fmt.Errorf("smtp down")}, http.DefaultClient)
+
+		expectCVEReload(mock, &inDB)
+		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
+		mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(8.1, "Remote flaw").WillReturnRows(subRow(""))
+		expectClaim(mock, 3, 42, 9)
+		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(3, 7, 42, "email", "failure", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectExec("DELETE FROM alert_history WHERE id").WithArgs(9).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+		noAssets(mock)
+
+		task := asynq.NewTask("task:cve_alert", mustJSON(t, payload))
+		if err := w.handleCVEAlertTask(ctx, task); err == nil {
+			t.Fatal("expected handler to return the delivery error so asynq retries")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestKeywordRegex_NonWordEdges(t *testing.T) {
+	cases := []struct {
+		keyword, text string
+		want          bool
+	}{
+		{"C++", "A flaw in the C++ runtime library", true},
+		{".NET", "Affects .NET Framework 4.8", true},
+		{"node.js", "Node.js before 20.1 is affected", true},
+		{"test", "A testing framework flaw", false},
+		{"test", "A test flaw", true},
+	}
+	for _, c := range cases {
+		if got := getKeywordRegex(c.keyword).MatchString(c.text); got != c.want {
+			t.Errorf("getKeywordRegex(%q).MatchString(%q) = %v, want %v", c.keyword, c.text, got, c.want)
+		}
+	}
+}
+
+func TestComplexFilter_RegexKeepsOriginalPattern(t *testing.T) {
+	cve := &models.CVE{Description: "Apache HTTP Server", CVSSScore: 9.8, CISAKEV: true}
+	digits := &models.CVE{Description: "12345"}
+	cases := []struct {
+		logic string
+		cve   *models.CVE
+		want  bool
+	}{
+		{"regex: Apache", cve, true},
+		{"regex: apache http", cve, true},
+		{"REGEX: Apache", cve, true},
+		{"CISA = TRUE && regex: Server$", cve, true},
+		// \D must keep its meaning (non-digit); lowercasing turned it into \d.
+		{`regex: \D`, digits, false},
+		{`regex: ^\d+$`, digits, true},
+	}
+	for _, c := range cases {
+		if got := evaluateComplexFilter(c.logic, c.cve); got != c.want {
+			t.Errorf("evaluateComplexFilter(%q) = %v, want %v", c.logic, got, c.want)
+		}
+		if err := ValidateComplexFilter(c.logic); err != nil {
+			t.Errorf("ValidateComplexFilter(%q) = %v, want nil", c.logic, err)
+		}
 	}
 }

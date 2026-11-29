@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var defaultCISAKEVURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -41,6 +43,23 @@ func (w *Worker) fetchCISAKEVPeriodically(ctx context.Context) {
 			w.runWithLock(ctx, "cisa_kev_sync", 30*time.Minute, w.fetchFromCISAKEV)
 		}
 	}
+}
+
+func queryStrings(ctx context.Context, tx pgx.Tx, sql string) ([]string, error) {
+	rows, err := tx.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
@@ -97,6 +116,14 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Remember the current KEV set: CVEs that newly enter it are re-evaluated for
+	// alerts, since "cisa = true" filters could not match when the CVE was first synced.
+	priorKEV, err := queryStrings(ctx, tx, "SELECT cve_id FROM cves WHERE cisa_kev = true")
+	if err != nil {
+		slog.Error("Worker: [ERROR] Failed to read current CISA KEV set", "error", err)
+		return
+	}
 
 	// Optimization: Reset and then set true only for those in the feed
 	if _, err := tx.Exec(ctx, "UPDATE cves SET cisa_kev = false, cisa_ransomware = false WHERE cisa_kev = true OR cisa_ransomware = true"); err != nil {
@@ -168,9 +195,43 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 			}
 		}
 	}
+	// Only CVEs CISA listed in the last week count as newly added: rows inserted by
+	// an NVD backfill also flip from false, and the first sync would flip the whole
+	// catalog; neither should alert on old CVEs.
+	recentlyListed := make(map[string]bool)
+	cutoff := time.Now().AddDate(0, 0, -7)
+	for _, v := range kevResp.Vulnerabilities {
+		if added, err := time.Parse("2006-01-02", v.DateAdded); err == nil && added.After(cutoff) {
+			recentlyListed[v.CVEID] = true
+		}
+	}
+	var newlyAdded []models.CVE
+	if len(priorKEV) > 0 && len(recentlyListed) > 0 {
+		rows, err := tx.Query(ctx, "SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT (cve_id = ANY($1))", priorKEV)
+		if err != nil {
+			slog.Error("Worker: [ERROR] Failed to read newly added KEV entries", "error", err)
+			return
+		}
+		for rows.Next() {
+			var c models.CVE
+			if err := rows.Scan(&c.ID, &c.CVEID); err == nil && recentlyListed[c.CVEID] {
+				newlyAdded = append(newlyAdded, c)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			slog.Error("Worker: [ERROR] Failed to read newly added KEV entries", "error", err)
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		slog.Error("Worker: [ERROR] Failed to commit KEV transaction", "error", err)
 		return
+	}
+	for _, c := range newlyAdded {
+		if err := w.enqueueAlertsForCVE(ctx, c); err != nil {
+			slog.Error("Worker: [ERROR] Failed to enqueue alerts for new KEV entry", "cve_id", c.CVEID, "error", err)
+		}
 	}
 	w.updateTaskStats(ctx, "cisa_kev_sync")
 	slog.Info("Worker: [SYNC] CISA KEV update complete.")

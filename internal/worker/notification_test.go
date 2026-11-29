@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/pashagolub/pgxmock/v5"
@@ -35,28 +34,21 @@ func TestWorker_FloodProtection(t *testing.T) {
 	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient}
 	ctx := context.Background()
 	userID := 1
-	cve := &models.CVE{ID: 1, CVEID: ""}
+	cve := &models.CVE{ID: 1, CVEID: "CVE-2024-0001", CVSSScore: 7.0}
 	sub := models.UserSubscription{UserID: userID, AggregationMode: "hourly"}
 
-	// Mock CVE details fetch
-	mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
-	mock.ExpectQuery("SELECT cve_id").WithArgs(cve.ID).WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "vector_string", "cisa_kev", "epss_score", "cwe_id", "github_poc_count", "published_date", "references"}).
-		AddRow("CVE-2024-0001", "desc", 7.0, "V", false, 0.1, "CWE-1", 0, time.Now(), []string{}))
-	mock.ExpectExec("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	expectClaim(mock, userID, cve.ID, 1)
 
 	// 1. First alert should pass
-	if !w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil) {
-		t.Errorf("First alert should have passed flood protection")
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil); !ok || err != nil {
+		t.Errorf("First alert should have passed flood protection: %v", err)
 	}
 
 	// 2. Flood it
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
 	rdb.Set(ctx, floodKey, 50, 0)
 
-	// Expect EXISTS again for second call
-	mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
-
-	if w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil) {
+	if ok, _ := w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil); ok {
 		t.Errorf("Alert should have been blocked by flood protection (count=51)")
 	}
 

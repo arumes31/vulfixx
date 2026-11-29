@@ -69,7 +69,7 @@ func (w *Worker) syncOSV(ctx context.Context) {
 		SELECT id, cve_id, vendor, product, affected_products FROM cves
 		WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days'
 		ORDER BY osv_last_updated ASC NULLS FIRST
-		LIMIT 200
+		LIMIT 1000
 	`)
 	if err != nil {
 		slog.Error("Worker: [ERROR] Failed to fetch CVEs for OSV sync", "error", err)
@@ -109,7 +109,12 @@ func (w *Worker) syncOSV(ctx context.Context) {
 
 				osvData, err := w.fetchOSVData(ctx, cve.CVEID)
 				if err != nil {
-					continue
+					if ctx.Err() != nil {
+						return
+					}
+					// Still stamp osv_last_updated (below) so a failing CVE leaves the head of the queue.
+					slog.Warn("Worker: [SYNC] OSV fetch failed", "cve_id", cve.CVEID, "error", err)
+					osvData = nil
 				}
 
 				item := updateItem{cve: cve, osvData: osvData}

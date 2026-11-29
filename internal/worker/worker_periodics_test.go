@@ -109,7 +109,6 @@ func TestWorker_StartAndPeriodics(t *testing.T) {
 
 		w.startHealthCheckPeriodically(ctx)
 
-		w.startWeeklySummaryTask(ctx)
 		w.startIntelligenceEnrichmentTask(ctx)
 		w.syncIntelligencePeriodically(ctx)
 
@@ -201,8 +200,8 @@ func TestWorker_BrowserPush(t *testing.T) {
 	w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
 	cve := &models.CVE{CVEID: "CVE-2023-0001"}
 	res := w.sendBrowserPush(123, cve)
-	if !res {
-		t.Error("expected sendBrowserPush to return true (simulated success)")
+	if res {
+		t.Error("expected sendBrowserPush to return false (not implemented)")
 	}
 }
 
@@ -612,12 +611,6 @@ func TestWorker_Start_Lifecycle(t *testing.T) {
 	// Mock backlog count query for intelligence enrichment task
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM cves WHERE vendor IS NULL OR vendor = ''").
 		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
-
-	// Mock advisory locking and stats for weekly summary task
-	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT pg_try_advisory_xact_lock\\(55667788\\)").
-		WillReturnRows(pgxmock.NewRows([]string{"locked"}).AddRow(false))
-	mock.ExpectRollback()
 
 	ctx, cancel := context.WithCancel(context.Background())
 

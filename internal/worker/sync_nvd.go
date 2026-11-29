@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -22,6 +23,11 @@ import (
 )
 
 var defaultNVDBaseURL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+const (
+	nvdSyncOverlap     = 15 * time.Minute
+	nvdMaxLastModRange = 120 * 24 * time.Hour // NVD rejects longer lastModStartDate..lastModEndDate ranges
+)
 
 type NVDCVE struct {
 	ID           string `json:"id"`
@@ -126,7 +132,14 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 			slog.Error("Worker: Error getting last sync time for incremental sync", "error", err)
 			return
 		}
-		params.Set("lastModStartDate", lastSync.Format(time.RFC3339))
+		// Overlap the previous window (upserts are idempotent and alerts deduplicated)
+		// and stay within NVD's 120-day limit on lastMod ranges; a long gap is
+		// caught up one window per run.
+		start := lastSync.Add(-nvdSyncOverlap)
+		if endTime.Sub(start) > nvdMaxLastModRange {
+			endTime = start.Add(nvdMaxLastModRange)
+		}
+		params.Set("lastModStartDate", start.Format(time.RFC3339))
 		params.Set("lastModEndDate", endTime.Format(time.RFC3339))
 	}
 
@@ -134,6 +147,9 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 
 	retryCount := 0
 	const maxNVDRetries = 5
+	// Any failed save or alert enqueue keeps the cursor where it is, so the next
+	// run fetches the window again instead of skipping those CVEs.
+	failed := false
 
 	for {
 		select {
@@ -204,7 +220,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 
 		var nvdResp NVDResponse
-		if err := json.NewDecoder(resp.Body).Decode(&nvdResp); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(&nvdResp); err != nil {
 			slog.Error("Worker: Error decoding NVD response JSON", "error", err)
 			_ = resp.Body.Close()
 			return
@@ -216,13 +232,16 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 
 		if err := w.upsertCVEs(ctx, nvdResp.Vulnerabilities, isBackfill); err != nil {
-			slog.Error("Worker: NVD upsert failed, aborting sync", "error", err)
-			return
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("Worker: NVD batch had failures, sync cursor will not advance", "error", err)
+			failed = true
 		}
 
 		slog.Info("Worker: [NVD] Successfully upserted batch of CVEs", "batch_size", len(nvdResp.Vulnerabilities), "processed", startIndex+len(nvdResp.Vulnerabilities), "total", nvdResp.TotalResults)
 
-		if isBackfill {
+		if isBackfill && !failed { // after a failure, resume from the last fully saved page
 			w.updateBackfillProgress(ctx, startIndex)
 		}
 
@@ -243,6 +262,10 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 	}
 
+	if failed {
+		slog.Error("Worker: NVD sync finished with failures; keeping the previous sync cursor for a retry")
+		return
+	}
 	w.updateLastSyncTime(ctx, endTime)
 	if isBackfill {
 		w.clearBackfillProgress(ctx)
@@ -382,6 +405,7 @@ func mapNVDEntryToModel(entry NVDCVEEntry) (models.CVE, error) {
 func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.CVE, skipLLM bool) (bool, error) {
 	var vendor, product string
 	llmSuccess := false
+	var llmErr error
 
 	if !skipLLM {
 		llmCtx, cancel := context.WithTimeout(ctx, time.Duration(config.AppConfig.LLMTimeout)*time.Second)
@@ -398,7 +422,7 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 				model.AddAffectedProduct(p.Vendor, p.Product, p.Version, true)
 			}
 		} else if err != nil {
-			return false, err
+			llmErr = err // still fall through to the heuristic below
 		}
 	} else {
 		slog.Info("Worker: [NVD] Skipping LLM for CVE (heuristic mode active)", "cve_id", model.CVEID)
@@ -418,11 +442,44 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 		}
 	}
 
-	model.Vendor = vendor
-	model.Product = product
+	model.Vendor = truncateRunes(vendor, maxNameLen)
+	model.Product = truncateRunes(product, maxNameLen)
+	// GetAffectedProducts prefers CPE data and drops the LLM products; add them back.
+	llmProducts := model.AffectedProducts
 	model.AffectedProducts = model.GetAffectedProducts()
+	for _, p := range llmProducts {
+		model.AddAffectedProduct(p.Vendor, p.Product, p.Version, p.Unconfirmed)
+	}
 
-	return llmSuccess, nil
+	return llmSuccess, llmErr
+}
+
+// maxNameLen is the size of the VARCHAR(255) cves.vendor/product columns. LLM
+// output is unbounded, and one over-long value would fail its upsert on every
+// sync and hold the NVD cursor.
+const maxNameLen = 255
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// mergeAffectedProductsSQL returns a SQL expression merging incoming affected
+// products into stored ones: an incoming entry replaces the stored entry for the
+// same vendor+product, stored entries for other products (OSV, advisories, LLM)
+// are kept. Non-array values count as empty.
+func mergeAffectedProductsSQL(incoming, stored string) string {
+	arr := func(x string) string {
+		return fmt.Sprintf("(CASE WHEN jsonb_typeof(%[1]s) = 'array' THEN %[1]s ELSE '[]'::jsonb END)", x)
+	}
+	return fmt.Sprintf(`COALESCE((SELECT jsonb_agg(merged.e) FROM (
+		SELECT n AS e FROM jsonb_array_elements(%[1]s) n
+		UNION ALL
+		SELECT o FROM jsonb_array_elements(%[2]s) o
+		WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%[1]s) n2 WHERE n2->>'vendor' = o->>'vendor' AND n2->>'product' = o->>'product')
+	) merged), '[]'::jsonb)`, arr(incoming), arr(stored))
 }
 func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []models.CVE) ([]models.CVE, error) {
 	if len(modelsToUpsert) == 0 {
@@ -437,6 +494,8 @@ func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []mod
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	batch := &pgx.Batch{}
+	// vendor/product/affected_products are not overwritten with less data: an empty
+	// value keeps the stored one, and affected products are merged.
 	query := `
 	INSERT INTO cves (cve_id, description, cvss_score, vector_string, cwe_id, "references", reference_tags, configurations, published_date, updated_date, vendor, product, affected_products, exploit_available)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
@@ -449,9 +508,9 @@ func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []mod
 	reference_tags = EXCLUDED.reference_tags,
 	configurations = EXCLUDED.configurations,
 	updated_date = EXCLUDED.updated_date,
-	vendor = EXCLUDED.vendor,
-	product = EXCLUDED.product,
-	affected_products = EXCLUDED.affected_products,
+	vendor = COALESCE(NULLIF(EXCLUDED.vendor, ''), cves.vendor),
+	product = COALESCE(NULLIF(EXCLUDED.product, ''), cves.product),
+	affected_products = ` + mergeAffectedProductsSQL("EXCLUDED.affected_products", "cves.affected_products") + `,
 	exploit_available = EXCLUDED.exploit_available,
 	updated_at = CURRENT_TIMESTAMP
 	RETURNING id
@@ -509,6 +568,7 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 
 	consecutiveLLMFailures := 0
 	skipLLMForBatch := false
+	var errs []error
 
 	totalInBatch := len(entries)
 	slog.Info("Worker: [NVD] Preparing batch", "count", totalInBatch, "is_backfill", isBackfill)
@@ -545,6 +605,7 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 		successfulCVEs, err := w.executeCVEBatchUpsert(ctx, []models.CVE{model})
 		if err != nil {
 			slog.Error("Worker: Error upserting CVE to DB", "cve_id", model.CVEID, "error", err)
+			errs = append(errs, fmt.Errorf("upsert %s: %w", model.CVEID, err))
 			continue
 		}
 
@@ -557,19 +618,25 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 				_ = w.Redis.Del(ctx, "public_dashboard_default_v2", "vulfixx:dashboard_stats").Err()
 			}
 
-			select {
-			case w.enrichmentQueue <- savedModel.ID:
-			default:
+			// Only queue LLM enrichment when this sync could not determine the vendor/product.
+			if savedModel.Vendor == "" || savedModel.Product == "" {
+				select {
+				case w.enrichmentQueue <- savedModel.ID:
+				default:
+				}
 			}
 
 			if !isBackfill {
 				if err := w.enqueueAlertsForCVE(ctx, savedModel); err != nil {
 					slog.Error("Worker: Error enqueuing alerts for CVE", "cve_id", savedModel.CVEID, "error", err)
+					errs = append(errs, err)
 				}
 			}
 		}
 	}
-	return nil
+	// Mapping errors (bad dates) are permanent and skipped above; only DB and
+	// enqueue failures are returned, since a retry can fix those.
+	return errors.Join(errs...)
 }
 
 func (w *Worker) getLastSyncTime(ctx context.Context) (time.Time, error) {

@@ -183,7 +183,7 @@ func TestWorkerSync_CISA(t *testing.T) {
 					VendorProject              string `json:"vendorProject"`
 					Product                    string `json:"product"`
 				}{
-					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: "2023-01-01", ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
+					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: time.Now().Format("2006-01-02"), ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
 				},
 			}
 			_ = json.NewEncoder(rw).Encode(resp)
@@ -194,15 +194,25 @@ func TestWorkerSync_CISA(t *testing.T) {
 		defaultCISAKEVURL = ts.URL
 		defer func() { defaultCISAKEVURL = oldURL }()
 
-		mock.ExpectBegin()
-		mock.ExpectExec("UPDATE cves SET cisa_kev = false, cisa_ransomware = false WHERE cisa_kev = true OR cisa_ransomware = true").WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-		mock.ExpectExec("UPDATE cves SET cisa_kev = true WHERE cve_id = ANY").
-			WithArgs([]string{"CVE-2023-1111"}).
-			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-		mock.ExpectExec("UPDATE cves SET cisa_ransomware = true WHERE cve_id = ANY").
-			WithArgs([]string{"CVE-2023-1111"}).
-			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-		mock.ExpectExec("UPDATE cves SET cisa_kev_data").WithArgs([]string{"CVE-2023-1111"}, pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		expectKEVUpdates := func(prior []string) {
+			mock.ExpectBegin()
+			priorRows := pgxmock.NewRows([]string{"cve_id"})
+			for _, id := range prior {
+				priorRows.AddRow(id)
+			}
+			mock.ExpectQuery("SELECT cve_id FROM cves WHERE cisa_kev = true").WillReturnRows(priorRows)
+			mock.ExpectExec("UPDATE cves SET cisa_kev = false, cisa_ransomware = false WHERE cisa_kev = true OR cisa_ransomware = true").WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+			mock.ExpectExec("UPDATE cves SET cisa_kev = true WHERE cve_id = ANY").
+				WithArgs([]string{"CVE-2023-1111"}).
+				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+			mock.ExpectExec("UPDATE cves SET cisa_ransomware = true WHERE cve_id = ANY").
+				WithArgs([]string{"CVE-2023-1111"}).
+				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+			mock.ExpectExec("UPDATE cves SET cisa_kev_data").WithArgs([]string{"CVE-2023-1111"}, pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		}
+
+		// First sync (no prior KEV rows): no alerts for the whole catalog.
+		expectKEVUpdates(nil)
 		mock.ExpectCommit()
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -210,6 +220,28 @@ func TestWorkerSync_CISA(t *testing.T) {
 
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
+		}
+
+		// A CVE that newly enters KEV is re-evaluated for alerts.
+		mr, err := db.SetupTestRedis()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mr.Close()
+		w.Redis = db.RedisClient
+		expectKEVUpdates([]string{"CVE-2020-0001"})
+		mock.ExpectQuery("SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT").WithArgs([]string{"CVE-2020-0001"}).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id"}).AddRow(5, "CVE-2023-1111"))
+		mock.ExpectCommit()
+		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+		w.fetchFromCISAKEV(context.Background())
+
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations: %v", err)
+		}
+		if n, _ := db.RedisClient.LLen(context.Background(), "cve_alerts_queue").Result(); n != 1 {
+			t.Errorf("alert jobs enqueued = %d, want 1", n)
 		}
 	})
 
@@ -368,7 +400,7 @@ func TestWorkerSync_OSV(t *testing.T) {
 	w := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, httpClient)
 
 	t.Run("Success", func(t *testing.T) {
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 200")).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 1000")).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id", "vendor", "product", "affected_products"}).AddRow(1, "CVE-OSV-1", "", "", []byte(`[]`)))
 
 		mock.ExpectBegin()
@@ -407,7 +439,7 @@ func TestWorkerSync_OSV(t *testing.T) {
 		}
 		w2 := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, httpClient)
 
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 200")).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 1000")).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id", "vendor", "product", "affected_products"}).AddRow(2, "CVE-OSV-NONE", "", "", []byte(`[]`)))
 
 		mock.ExpectBegin()
@@ -423,6 +455,40 @@ func TestWorkerSync_OSV(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		w2.syncOSV(ctx)
+
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations: %v", err)
+		}
+	})
+
+	t.Run("FetchError_StillMarksAsChecked", func(t *testing.T) {
+		mock, err := db.SetupTestDB()
+		if err != nil {
+			t.Fatalf("failed to setup mock db: %v", err)
+		}
+		defer mock.Close()
+
+		httpClient := &MockHTTPClient{
+			DoFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(""))}, nil
+			},
+		}
+		w3 := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, httpClient)
+
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 1000")).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id", "vendor", "product", "affected_products"}).AddRow(3, "CVE-OSV-ERR", "", "", []byte(`[]`)))
+		mock.ExpectBegin()
+		mock.ExpectBatch().ExpectExec(regexp.QuoteMeta("UPDATE cves SET osv_last_updated = NOW() WHERE id = $1")).
+			WithArgs(3).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		mock.ExpectCommit()
+		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO worker_sync_stats (task_name, last_run) VALUES ($1, NOW()) ON CONFLICT (task_name) DO UPDATE SET last_run = NOW(), updated_at = NOW()")).
+			WithArgs("osv_sync").
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		w3.syncOSV(ctx)
 
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)

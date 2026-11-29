@@ -10,6 +10,7 @@ import (
 	"cve-tracker/internal/security"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -93,27 +94,24 @@ func (w *Worker) sendAlert(sub models.UserSubscription, cve *models.CVE, email, 
 		}()
 	}
 
-	// 5. Browser Push
+	// 5. Browser Push: not implemented, so it is logged as failed and not counted
+	// as a delivery either way.
 	if sub.EnableBrowserPush {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			success := w.sendBrowserPush(sub.UserID, cve)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "browser", success, "")
-			results <- success
-		}()
+		w.logDelivery(sub.UserID, sub.ID, cve.ID, "browser", w.sendBrowserPush(sub.UserID, cve), "browser push not implemented")
 	}
 
 	wg.Wait()
 	close(results)
 
-	hasAnySuccess := false
+	attempted, hasAnySuccess := 0, false
 	for r := range results {
+		attempted++
 		if r {
 			hasAnySuccess = true
 		}
 	}
-	return hasAnySuccess
+	// No deliverable channel is not a failure: retrying would never change it.
+	return hasAnySuccess || attempted == 0
 }
 
 func (w *Worker) logDelivery(userID, subID, cveID int, channel string, success bool, errMsg string) {
@@ -127,7 +125,7 @@ func (w *Worker) logDelivery(userID, subID, cveID int, channel string, success b
 
 	_, err := w.Pool.Exec(ctx, `
 		INSERT INTO notification_delivery_logs (user_id, subscription_id, cve_id, channel, status, error_message)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		VALUES ($1, NULLIF($2, 0), NULLIF($3, 0), $4, $5, $6)
 	`, userID, subID, cveID, channel, status, errMsg)
 	if err != nil {
 		slog.Error("Failed to log notification delivery", "error", err)
@@ -217,10 +215,9 @@ func (w *Worker) sendTeamsAlert(webhookURL string, cve *models.CVE, asset string
 }
 
 func (w *Worker) sendBrowserPush(userID int, cve *models.CVE) bool {
-	// Implementation would use web-push-go and VAPID keys
-	// For now, we log the intent and could trigger a WebSocket event as a fallback
-	slog.Info("Browser Push triggered: Browser Push simulated/not implemented, recording as success for now", "user_id", userID, "cve_id", cve.CVEID)
-	return true
+	// Not implemented (would need web-push and VAPID keys), so never report success.
+	slog.Info("Browser Push not implemented, skipping", "user_id", userID, "cve_id", cve.CVEID)
+	return false
 }
 
 func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string) {
@@ -247,7 +244,7 @@ func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
@@ -388,13 +385,41 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return true, ""
 	}
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
+}
+
+// redactRequestError formats a client.Do error without the request URL: webhook
+// URLs carry their secret in the path and the message is stored in delivery logs.
+func redactRequestError(err error) string {
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		return err.Error()
+	}
+	host := ""
+	if u, perr := url.Parse(uerr.URL); perr == nil {
+		host = u.Hostname()
+	}
+	return fmt.Sprintf("%s %s: %v", uerr.Op, host, uerr.Err)
+}
+
+// decryptWebhookURL decrypts a stored webhook URL. Rows written before webhook
+// encryption hold the plaintext URL, which fails to decrypt (it is not base64),
+// so an http(s) value that does not decrypt is used as-is.
+func decryptWebhookURL(stored string) string {
+	plain, err := models.DecryptWebhook(stored)
+	if err == nil {
+		return plain
+	}
+	if strings.HasPrefix(stored, "http://") || strings.HasPrefix(stored, "https://") {
+		return stored
+	}
+	return ""
 }
 
 func newSafeHTTPClient(timeout time.Duration) *http.Client {

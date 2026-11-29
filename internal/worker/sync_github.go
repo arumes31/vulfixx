@@ -5,6 +5,7 @@ import (
 	"cve-tracker/internal/models"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -124,7 +125,7 @@ CVELoop:
 			continue CVELoop
 		}
 
-		err = json.NewDecoder(resp.Body).Decode(&ghResp)
+		err = json.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(&ghResp)
 		_ = resp.Body.Close()
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to decode GitHub response", "cve_id", cveID, "error", err)
