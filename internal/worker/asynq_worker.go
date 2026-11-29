@@ -115,8 +115,7 @@ func (w *Worker) handleCVEAlertTask(ctx context.Context, t *asynq.Task) error {
 	if err := json.Unmarshal(t.Payload(), &cve); err != nil {
 		return fmt.Errorf("failed to unmarshal CVE: %v: %w", err, asynq.SkipRetry)
 	}
-	w.evaluateSubscriptions(ctx, &cve)
-	return nil
+	return w.evaluateSubscriptions(ctx, &cve)
 }
 
 func (w *Worker) handleEmailVerificationTask(ctx context.Context, t *asynq.Task) error {

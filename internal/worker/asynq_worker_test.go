@@ -44,6 +44,7 @@ func TestAsynqWorker_Flow(t *testing.T) {
 		}
 
 		// Set up mock DB expectations
+		expectCVEReload(mock, &cve)
 		mock.ExpectQuery("SELECT user_id FROM alert_history WHERE cve_id =").
 			WithArgs(cve.ID).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id"}))

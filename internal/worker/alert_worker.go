@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -110,24 +112,53 @@ func (w *Worker) processAlerts(ctx context.Context) {
 			slog.Error("Error unmarshaling alert job", "error", err)
 			continue
 		}
-		w.evaluateSubscriptions(ctx, &cve)
+		if err := w.evaluateSubscriptions(ctx, &cve); err != nil {
+			slog.Error("Error evaluating subscriptions for CVE", "id", cve.ID, "error", err)
+		}
 	}
 }
 
-func (w *Worker) evaluateSubscriptions(ctx context.Context, cve *models.CVE) {
+// evaluateSubscriptions matches a CVE against every subscription and asset and
+// alerts each matching user once. It returns an error when the CVE could not be
+// evaluated or a delivery failed, so the task is retried; the alert_history claim
+// taken before sending keeps a retry from alerting a user twice.
+func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE) error {
+	// Reload from the DB: alert payloads are built from NVD data alone and lack
+	// the KEV/EPSS/PoC fields that filters compare against.
+	cve := &models.CVE{ID: payload.ID}
+	err := w.Pool.QueryRow(ctx, `
+		SELECT cve_id, COALESCE(description, ''), COALESCE(cvss_score, 0), COALESCE(vector_string, ''), COALESCE(cisa_kev, false), COALESCE(epss_score, 0), COALESCE(cwe_id, ''), COALESCE(github_poc_count, 0), published_date, "references"
+		FROM cves WHERE id = $1
+	`, cve.ID).Scan(&cve.CVEID, &cve.Description, &cve.CVSSScore, &cve.VectorString, &cve.CISAKEV, &cve.EPSSScore, &cve.CWEID, &cve.GitHubPoCCount, &cve.PublishedDate, &cve.References)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("cve id %d not found: %w", cve.ID, asynq.SkipRetry)
+	}
+	if err != nil {
+		return fmt.Errorf("reload cve id %d: %w", cve.ID, err)
+	}
+
 	notifiedUsers := make(map[int]bool)
 	// Pre-fetch all users who have already been notified about this CVE to avoid N+1 queries
 	historyRows, err := w.Pool.Query(ctx, "SELECT user_id FROM alert_history WHERE cve_id = $1", cve.ID)
 	if err != nil {
-		slog.Error("Error fetching alert history for CVE", "id", cve.ID, "cve_id", cve.CVEID, "error", err)
-		notifiedUsers = nil
-	} else {
-		defer historyRows.Close()
-		for historyRows.Next() {
-			var uid int
-			if err := historyRows.Scan(&uid); err == nil {
-				notifiedUsers[uid] = true
-			}
+		return fmt.Errorf("fetch alert history for %s: %w", cve.CVEID, err)
+	}
+	for historyRows.Next() {
+		var uid int
+		if err := historyRows.Scan(&uid); err == nil {
+			notifiedUsers[uid] = true
+		}
+	}
+	historyRows.Close()
+
+	var errs []error
+	notify := func(userID int, sub models.UserSubscription, email, assetName string) {
+		sent, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, notifiedUsers)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if sent {
+			notifiedUsers[userID] = true
 		}
 	}
 
@@ -148,8 +179,7 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, cve *models.CVE) {
 		  )
 	`, cve.CVSSScore, cve.Description)
 	if err != nil {
-		slog.Error("Error fetching subscriptions", "error", err)
-		return
+		return fmt.Errorf("fetch subscriptions for %s: %w", cve.CVEID, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -169,10 +199,11 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, cve *models.CVE) {
 			continue
 		}
 		if matchCVE(cve, sub) {
-			if w.notifyIfNewWithCache(ctx, sub.UserID, cve, sub, email, "", notifiedUsers) {
-				notifiedUsers[sub.UserID] = true
-			}
+			notify(sub.UserID, sub, email, "")
 		}
+	}
+	if err := rows.Err(); err != nil {
+		errs = append(errs, fmt.Errorf("read subscriptions for %s: %w", cve.CVEID, err))
 	}
 
 	assetRows, err := w.Pool.Query(ctx, `
@@ -184,8 +215,7 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, cve *models.CVE) {
 		  AND $1 ILIKE '%' || REPLACE(REPLACE(REPLACE(ak.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
 	`, cve.Description)
 	if err != nil {
-		slog.Error("Error fetching asset keywords", "error", err)
-		return
+		return errors.Join(append(errs, fmt.Errorf("fetch asset keywords for %s: %w", cve.CVEID, err))...)
 	}
 	defer assetRows.Close()
 	for assetRows.Next() {
@@ -199,12 +229,15 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, cve *models.CVE) {
 			continue
 		}
 		if getKeywordRegex(keyword).MatchString(cve.Description) {
-			sub := models.UserSubscription{EnableEmail: true, EnableWebhook: true}
-			if w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, notifiedUsers) {
-				notifiedUsers[userID] = true
-			}
+			// UserID is needed for the delivery log and the Acknowledge/Mute action token.
+			sub := models.UserSubscription{UserID: userID, EnableEmail: true, EnableWebhook: true}
+			notify(userID, sub, email, assetName)
 		}
 	}
+	if err := assetRows.Err(); err != nil {
+		errs = append(errs, fmt.Errorf("read asset keywords for %s: %w", cve.CVEID, err))
+	}
+	return errors.Join(errs...)
 }
 
 func matchCVE(cve *models.CVE, sub models.UserSubscription) bool {
@@ -435,20 +468,14 @@ func compareFloat(actual float64, op string, want float64) (bool, bool) {
 	}
 }
 
-// notifyIfNewWithCache allows bypassing the DB existence check if a pre-fetched cache is available.
-func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *models.CVE, sub models.UserSubscription, email, assetName string, notifiedCache map[int]bool) bool {
-	if notifiedCache != nil && notifiedCache[userID] {
-		return false
-	}
-	// Note: We don't do an EXISTS check here because we assume the cache is authoritative or
-	// we will rely on the ON CONFLICT DO NOTHING during insertion if cache is nil.
-	// However, for safety when cache is nil, we should still check.
-	if notifiedCache == nil {
-		var exists bool
-		_ = w.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM alert_history WHERE user_id = $1 AND cve_id = $2)", userID, cve.ID).Scan(&exists)
-		if exists {
-			return false
-		}
+// notifyIfNewWithCache alerts a user about a CVE unless they were already alerted.
+// It claims the alert_history row before sending (claim-first), so concurrent
+// evaluations and task retries never alert the same user twice, and releases the
+// claim again when every channel failed so a retry can deliver it. It reports
+// whether the alert was sent or buffered, and an error only for failures worth a retry.
+func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *models.CVE, sub models.UserSubscription, email, assetName string, notifiedCache map[int]bool) (bool, error) {
+	if notifiedCache[userID] {
+		return false, nil
 	}
 
 	// 21. Alert Flood Protection (Rate limiting per user/hour)
@@ -461,21 +488,17 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		if count == 51 {
 			slog.Warn("Flood Protection: Throttling alerts for user", "user_id", userID)
 		}
-		return false
+		return false, nil
 	}
 
-	// Ensure we have full details if the job only provided minimal data
-	// If the job unmarshaled from Redis has CVEID, we assume it's full.
-	if cve.CVEID == "" {
-		err := w.Pool.QueryRow(ctx, `
-			SELECT cve_id, COALESCE(description, ''), COALESCE(cvss_score, 0), COALESCE(vector_string, ''), cisa_kev, COALESCE(epss_score, 0), COALESCE(cwe_id, ''), COALESCE(github_poc_count, 0), published_date, "references"
-			FROM cves WHERE id = $1
-		`, cve.ID).Scan(&cve.CVEID, &cve.Description, &cve.CVSSScore, &cve.VectorString, &cve.CISAKEV, &cve.EPSSScore, &cve.CWEID, &cve.GitHubPoCCount, &cve.PublishedDate, &cve.References)
-		if err != nil {
-			w.Redis.Decr(ctx, floodKey)
-			slog.Error("Failed to fetch full CVE details for alert", "id", cve.ID, "error", err)
-			return false
+	var claimID int
+	err := w.Pool.QueryRow(ctx, "INSERT INTO alert_history (user_id, cve_id, sent_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING RETURNING id", userID, cve.ID).Scan(&claimID)
+	if err != nil {
+		w.Redis.Decr(ctx, floodKey)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil // already claimed: alerted earlier or by a concurrent task
 		}
+		return false, fmt.Errorf("claim alert for user %d, %s: %w", userID, cve.CVEID, err)
 	}
 
 	// OSINT data depends only on the CVE, not the recipient. This runs once per
@@ -487,13 +510,10 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 
 	if !w.bufferAlert(ctx, userID, cve, sub, email, assetName) {
 		w.Redis.Decr(ctx, floodKey)
-		return false
+		if _, delErr := w.Pool.Exec(ctx, "DELETE FROM alert_history WHERE id = $1", claimID); delErr != nil {
+			return false, fmt.Errorf("alert delivery failed for user %d, %s and its claim could not be released: %w", userID, cve.CVEID, delErr)
+		}
+		return false, fmt.Errorf("alert delivery failed for user %d, %s", userID, cve.CVEID)
 	}
-
-	_, err := w.Pool.Exec(ctx, "INSERT INTO alert_history (user_id, cve_id, sent_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING", userID, cve.ID)
-	if err != nil {
-		slog.Error("Failed to record alert history", "user_id", userID, "cve_id", cve.CVEID, "error", err)
-	}
-
-	return true
+	return true, nil
 }
