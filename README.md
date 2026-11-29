@@ -26,21 +26,27 @@ You need [Docker](https://www.docker.com/get-started) with [Docker Compose](http
 ```bash
 git clone https://github.com/arumes31/vulfixx.git
 cd vulfixx
-docker-compose up --build
+cp .env.example .env   # then edit .env, see below
+docker compose up --build
 ```
+
+Docker Compose reads `.env` and refuses to start until these variables are set, in every `APP_ENV`:
+
+- `DB_PASSWORD`: the PostgreSQL password.
+- `ENCRYPTION_KEY`: a random 32-byte key for data encryption.
+- `SESSION_KEY`: a secure random string for session signing.
+- `CSRF_KEY`: a secure random string for CSRF protection (exactly 32 bytes).
+- `WEBHOOK_SECRET`: a secure random string for signing outgoing webhooks.
+- `SMTP_PASS` (with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`): your external SMTP server.
+- `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` (with `ADMIN_EMAIL`): the seeded administrator. Replace the example values.
 
 Prefer the pre-built image from the GitHub Container Registry?
 
 ```bash
-docker-compose -f docker-compose.ghcr.yml up
+docker compose -f docker-compose.ghcr.yml up
 ```
 
-The application is then available at `http://localhost:8080`. Before exposing it, set at least these variables in `docker-compose.yml` (all options are under [Configuration](#configuration)):
-
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: your external SMTP server.
-- `SESSION_KEY`: a secure random string for session signing.
-- `CSRF_KEY`: a secure random string for CSRF protection (exactly 32 bytes).
-- `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET`: the seeded administrator (the defaults are insecure).
+The application is then available at `http://localhost:8080`. All options are listed under [Configuration](#configuration).
 
 ## How It Works
 
@@ -100,8 +106,8 @@ Vulfixx can use Large Language Models to fill in vendor, product and version dat
 
 ### Local LLM Setup (Recommended)
 By default, Vulfixx uses **Ollama** for private, local, and free CPU-based extraction.
-1. Start the services: `docker-compose up -d`.
-2. On first start, the `ollama` container pulls `qwen2.5:3b` and builds the tuned extraction model from it. The model keeps the name `phi3-vulfixx` (the default `LLM_MODEL`) for configuration compatibility. Follow progress with `docker-compose logs -f ollama`.
+1. Start the services: `docker compose up -d`.
+2. On first start, the `ollama` container pulls `qwen2.5:3b` and builds the tuned extraction model from it. The model keeps the name `phi3-vulfixx` (the default `LLM_MODEL`) for configuration compatibility. Follow progress with `docker compose logs -f ollama`.
 3. The worker then automatically uses the local model for any CVE missing vendor/product data.
 
 ### Cloud LLM Setup
@@ -116,7 +122,7 @@ You can also use custom/local endpoints compatible with the OpenAI Chat Completi
 
 ## Configuration
 
-The application is configured via environment variables in the `docker-compose.yml` file.
+The application is configured via environment variables, which `docker-compose.yml` reads from `.env`. Compose requires `DB_PASSWORD`, `ENCRYPTION_KEY`, `SESSION_KEY`, `CSRF_KEY`, `WEBHOOK_SECRET`, `SMTP_PASS`, `ADMIN_PASSWORD` and `ADMIN_TOTP_SECRET` in every `APP_ENV`; the defaults below apply to the remaining variables.
 
 <details>
 <summary><b>All application variables</b></summary>
@@ -137,6 +143,8 @@ The application is configured via environment variables in the `docker-compose.y
 | `SMTP_MAILFROM`| Sender address for emails (defaults to `SMTP_USER`) | `alerts@example.com` |
 | `SESSION_KEY`| Session signing key | `supersecretkey...` |
 | `CSRF_KEY` | CSRF protection key (32 bytes) | `0123456789...` |
+| `ENCRYPTION_KEY` | Data encryption key (32 bytes, required by Compose) | `(empty)` |
+| `WEBHOOK_SECRET` | HMAC key for signing outgoing webhooks (`X-Vulfixx-Signature`, required by Compose) | `(empty)` |
 | `SECURE_COOKIE` | Enable secure cookie flag (for HTTPS) | `true` |
 | `BASE_URL` | Application base URL | `http://localhost:8080` |
 | `ADMIN_EMAIL`| Seed administrator email | `admin@example.com` |
