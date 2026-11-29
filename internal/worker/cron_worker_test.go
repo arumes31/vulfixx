@@ -43,10 +43,12 @@ func TestWorker_cronWorker_Coverage(t *testing.T) {
 
 		w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
 
-		mock.ExpectQuery("(?i)SELECT id, cve_id, description, configurations, \"references\" FROM cves WHERE vendor IS NULL OR vendor = '' OR product IS NULL OR product = '' ORDER BY cvss_score DESC, cisa_kev DESC LIMIT 1000").WillReturnRows(
+		mock.ExpectQuery(`(?s)SELECT id, cve_id, description, configurations, "references" FROM cves.*enrichment_attempted_at < NOW\(\) - INTERVAL '7 days'.*ORDER BY enrichment_attempted_at ASC NULLS FIRST`).WillReturnRows(
 			pgxmock.NewRows([]string{"id", "cve_id", "description", "configurations", "references"}).
-				AddRow(1, "CVE-123", "test", json.RawMessage(`[]`), []string{}),
+				AddRow(1, "CVE-123", "test", []byte(`[]`), []string{}),
 		)
+		// Unresolvable rows are still stamped so they leave the head of the queue.
+		mock.ExpectExec("UPDATE cves SET enrichment_attempted_at = NOW\\(\\) WHERE id").WithArgs(1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("intelligence_enrichment").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 		w.enrichMissingIntelligence(context.Background())

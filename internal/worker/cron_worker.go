@@ -107,7 +107,8 @@ func (w *Worker) startIntelligenceEnrichmentTask(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			w.enrichMissingIntelligence(ctx)
+			// Locked like the other cron jobs so several instances don't enrich the same rows.
+			w.runWithLock(ctx, "intelligence_enrichment", 6*time.Hour, w.enrichMissingIntelligence)
 
 			// Re-evaluate interval based on remaining backlog
 			_ = w.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM cves WHERE vendor IS NULL OR vendor = '' OR product IS NULL OR product = ''").Scan(&missingCount)
@@ -131,8 +132,12 @@ func (w *Worker) enrichSingleCVE(ctx context.Context, id int) {
 
 func (w *Worker) enrichMissingIntelligence(ctx context.Context) {
 	slog.Info("Worker: [CRON] Starting intelligence enrichment for missing vendor data...")
-	// Suggestion 3: Priority-based selection (highest CVSS first)
-	rows, err := w.Pool.Query(ctx, "SELECT id, cve_id, description, configurations, \"references\" FROM cves WHERE vendor IS NULL OR vendor = '' OR product IS NULL OR product = '' ORDER BY cvss_score DESC, cisa_kev DESC LIMIT 1000")
+	// Never-attempted CVEs first (highest CVSS first); rows attempted in the last 7
+	// days are skipped so unresolvable ones do not hog every run.
+	rows, err := w.Pool.Query(ctx, `SELECT id, cve_id, description, configurations, "references" FROM cves
+		WHERE (vendor IS NULL OR vendor = '' OR product IS NULL OR product = '')
+		  AND (enrichment_attempted_at IS NULL OR enrichment_attempted_at < NOW() - INTERVAL '7 days')
+		ORDER BY enrichment_attempted_at ASC NULLS FIRST, cvss_score DESC, cisa_kev DESC LIMIT 1000`)
 	if err != nil {
 		slog.Error("Worker: [CRON] Error querying CVEs for enrichment", "error", err)
 		return
@@ -235,10 +240,12 @@ func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, t
 		if vendor != "" || product != "" || len(affected) > 0 {
 			// Never blank out stored values or drop stored (e.g. OSV) affected products.
 			_, err := w.Pool.Exec(ctx, "UPDATE cves SET vendor = COALESCE(NULLIF($1, ''), vendor), product = COALESCE(NULLIF($2, ''), product), affected_products = "+
-				mergeAffectedProductsSQL("$3::jsonb", "cves.affected_products")+", updated_at = NOW() WHERE id = $4", vendor, product, affected, c.ID)
+				mergeAffectedProductsSQL("$3::jsonb", "cves.affected_products")+", enrichment_attempted_at = NOW(), updated_at = NOW() WHERE id = $4", vendor, product, affected, c.ID)
 			if err == nil {
 				count++
 			}
+		} else if _, err := w.Pool.Exec(ctx, "UPDATE cves SET enrichment_attempted_at = NOW() WHERE id = $1", c.ID); err != nil {
+			slog.Error("Worker: [CRON] Failed to record enrichment attempt", "cve_id", c.CVEID, "error", err)
 		}
 
 		if count > 0 && count%10 == 0 {
