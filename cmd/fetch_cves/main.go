@@ -246,7 +246,7 @@ func fetch(client *http.Client, apiKey, url string) *nvdResp {
 			fmt.Printf("  fetch error (attempt %d): %v\n", attempt, err)
 			continue
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20)) // bounded: pages are small (see resultsPerPage)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			fmt.Printf("  NVD status %d (attempt %d)\n", resp.StatusCode, attempt)

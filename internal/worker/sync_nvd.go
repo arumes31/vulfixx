@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -219,7 +220,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 
 		var nvdResp NVDResponse
-		if err := json.NewDecoder(resp.Body).Decode(&nvdResp); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(&nvdResp); err != nil {
 			slog.Error("Worker: Error decoding NVD response JSON", "error", err)
 			_ = resp.Body.Close()
 			return
