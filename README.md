@@ -1,168 +1,131 @@
 <p align="center">
-  <img src="static/img/logo.png" alt="Vulfixx Logo" width="200">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Vulfixx: CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter and goes out as email digests, webhooks and RSS feeds">
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/docker-build.yml?branch=main&style=for-the-badge&logo=github" alt="Build Status">
-  <img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/go-licenses.yml?branch=main&label=Licenses&style=for-the-badge&logo=github" alt="License Check Status">
-  <img src="https://img.shields.io/badge/Go-1.27.3-00ADD8?style=for-the-badge&logo=go" alt="Go Version">
-  <img src="https://img.shields.io/badge/Security-Gosec_Passed-brightgreen?style=for-the-badge&logo=shield" alt="Security Status">
-  <img src="https://img.shields.io/github/license/arumes31/vulfixx?style=for-the-badge" alt="License">
+  <a href="https://github.com/arumes31/vulfixx/actions/workflows/docker-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/docker-build.yml?branch=main&style=for-the-badge&logo=github" alt="Build Status"></a>
+  <a href="https://github.com/arumes31/vulfixx/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/codeql.yml?branch=main&label=CodeQL&style=for-the-badge&logo=github" alt="CodeQL Status"></a>
+  <a href="https://github.com/arumes31/vulfixx/actions/workflows/go-licenses.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/go-licenses.yml?branch=main&label=Licenses&style=for-the-badge&logo=github" alt="License Check Status"></a>
+  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=for-the-badge&logo=go" alt="Go Version">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/arumes31/vulfixx?style=for-the-badge" alt="License"></a>
 </p>
 
-# Vulfixx - Advanced CVE Tracker
+# Vulfixx
 
-A robust Go-based application for tracking and alerting on new Common Vulnerabilities and Exposures (CVEs) from the NIST NVD database.
+Vulfixx is a self-hosted CVE tracker written in Go. It syncs new vulnerabilities from the NIST NVD, enriches them with CISA KEV, EPSS, OSV, GreyNoise, vendor advisories and community signals, maps them to your assets, and sends only the alerts that match your filters.
 
-## Intelligence Features
-- **Advanced Alert Routing**: Precision delivery of alerts to different channels based on severity or risk profile.
-- **Complex Boolean Alert Filters**: Surgical alert filtering using multi-variable logic (e.g., `severity > 8 && epss > 0.1`).
-- **Dynamic Resource Quotas**: Tiered limits for subscriptions and assets per user/team to optimize performance and resource utilization.
-- **Audit Logs for Remediation**: Comprehensive chronological tracking of all vulnerability status changes and manual acknowledgments.
-- **Community OSINT Intelligence**: Automated discovery of technical discussions on Hacker News and Reddit for every threat with **Social Sentiment Heat Scores**.
-- **Zero-Bloat Vendor Advisories**: Enhanced multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, Cisco, Ubuntu, Red Hat, and more, with a strict "matched-only" policy to prevent data bloat.
-- **Social Buzz & Threat Trending**: GitHub-integrated "Buzz" meter that tracks community interest and public PoC presence.
-- **EPSS Integration**: Exploit Prediction Scoring System (EPSS) integration for probability-based risk assessment.
-- **Smart Alert Batching**: Redis-backed intelligence buffering that groups related threats into unified reports.
-- **Actionable Notifications**: Direct "Acknowledge" and "Mute" functionality embedded in email alerts.
-- **Infrastructure Context**: Automatic mapping of vulnerabilities to specific infrastructure assets.
-- **Enhanced Observability**:
-    - **Self-Healing Health Checks**: Automated verification of sync workers with critical alerting.
-    - **Error Tracking**: Backend and frontend reporting integrated via Sentry.
-    - **Performance Benchmarking**: Integrated CI checks for request latency and worker throughput.
-- **Modern User Experience**:
-    - **Skeleton Loading States**: Shimmering placeholders for perceived speed during data fetches.
-    - **High-Density Data Mode**: A specialized "compact" view toggle for analysts handling hundreds of vulnerabilities.
-    - **Guided Onboarding**: Interactive welcome tours for new analysts.
-- **CWE Classification**: Deep vulnerability categorization using Common Weakness Enumeration (CWE) intelligence.
-- **Duplicate Detection**: Intelligence-based grouping of identical vulnerabilities reported via multiple channels.
-- **Infrastructure-as-Code**: Automated dependency updates via Dependabot for Go and NPM.
-- **Automated Intelligence**: Weekly email summaries and CISA KEV automated synchronization.
-- **Enhanced Telemetry**: Risk Profile distribution charts and direct Proof-of-Concept (PoC) discovery links.
-- **Asset-Linked Monitoring**: Proactive infrastructure defense via asset-keyword mapping.
-- **Priority Classification Engine**: Automated P0-P3 threat scoring based on CVSS, EPSS, and CISA KEV presence to prioritize critical remediation.
-- **Secure Integration**: Filtered, token-authenticated RSS feeds for personalized technical intel.
-- **Rich Email Alerts**: Premium HTML notifications with OSINT links, Vendor advisories, and Risk gauges.
-- **Modern UI**: High-density dashboard with a premium glassmorphic Amber theme, built on a custom SPA navigation framework for high-performance, seamless transitions. Features **interactive column sorting**, dynamic multi-variable filtering, and synchronized risk distribution charts.
-- **High-Density CWE Visualization**: Ultra-compact dashboard grid displaying the top 15 vulnerability types with localized amber theme styling and ultra-compact 10px bars.
-- **Intelligent CWE Name Mapping**: Robust server-side resolution of human-readable CWE titles (e.g., 'SQL Injection') for data points missing NVD metadata.
-- **Advanced Vendor Intelligence**: Enterprise-grade product detection engine using **NVD CPE (Common Platform Enumeration)** strings for high-fidelity identification of Vendors and Products.
-- **Categorized Software Impact**: Automatic classification of vulnerable assets into **Application (a)**, **Operating System (o)**, and **Hardware (h)** categories with visual distinction.
-- **Multi-Product Intelligence**: Structured **JSONB storage** supporting the extraction and tracking of multiple affected products per CVE, backed by **GIN (Generalized Inverted Index)** for high-performance sub-second queries.
-- **Vendor Name Normalization**: Centralized alias mapping system that unifies inconsistent vendor names (e.g., `microsoft_corp` → `Microsoft`) for professional-grade reporting.
-- **Intelligence Sync Optimization**: High-throughput synchronization engine with batch processing (200 CVEs/run) and **automated 30-day refresh cycles** for existing records.
-- **OSV & GreyNoise Integration**: Enhanced monitoring for Open Source Vulnerabilities (OSV) and GreyNoise threat intelligence with automated stale-data detection.
-- **LLM-Powered Detection**: Advanced extraction of **Vendor**, **Product**, and **Affected Versions** from complex descriptions using Local LLMs (Ollama), Cloud APIs (Gemini), or OpenAI Compatible endpoints.
-- **Ransomware & Threat Actor Intel Mapping (Strategy 1 & 3)**: Zero-cost active Ransomware Campaign & Threat Actor matching utilizing CISA KEV `"knownRansomwareCampaignUse"` extraction alongside a dynamic, high-performance OSINT public intelligence feed sync with a curated fallback baseline. Exposes premium "Ransomware Active" badges and multi-actor detail panels without any external paid API requirements.
-- **Production-Grade Security Hardening**: Comprehensive platform-wide hardening, including zero-bypass environment checks, percent-encoded database DSNs, fail-closed rate limiters/session middlewares, closed listener port leaks, buffered response marshalling, scrubbed PII loggers, whitelisted workers, and 100% test-verified conformance.
-- **Release v2.5.6 Consolidation**: Consolidates 75 open Pull Requests, resolving dependency updates, modernizing Go patterns, hardening template security, and fixing unit test regressions across all workers and database mock layers.
+```text
+severity > 8 && epss > 0.1        # alert on critical CVEs that are likely to be exploited
+cisa = true || buzz > 5           # or on anything in CISA KEV / with public PoCs on GitHub
+```
+
+## Quick Start
+
+You need [Docker](https://www.docker.com/get-started) with [Docker Compose](https://docs.docker.com/compose/install/).
+
+```bash
+git clone https://github.com/arumes31/vulfixx.git
+cd vulfixx
+cp .env.example .env   # then edit .env, see below
+docker compose up --build
+```
+
+Docker Compose reads `.env` and refuses to start until these variables are set, in every `APP_ENV`:
+
+- `DB_PASSWORD`: the PostgreSQL password.
+- `ENCRYPTION_KEY`: a random 32-byte key for data encryption.
+- `SESSION_KEY`: a secure random string for session signing.
+- `CSRF_KEY`: a secure random string for CSRF protection (exactly 32 bytes).
+- `WEBHOOK_SECRET`: a secure random string for signing outgoing webhooks.
+- `SMTP_PASS` (with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`): your external SMTP server.
+- `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` (with `ADMIN_EMAIL`): the seeded administrator. Replace the example values.
+
+Prefer the pre-built image from the GitHub Container Registry?
+
+```bash
+docker compose -f docker-compose.ghcr.yml up
+```
+
+The application is then available at `http://localhost:8080`. All options are listed under [Configuration](#configuration).
+
+## How It Works
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    NVD[NIST NVD]
+    KEV[CISA KEV]
+    EPSS[FIRST EPSS]
+    INTEL[OSV · GreyNoise · GitHub PoCs<br/>vendor RSS · threat intel feeds]
+  end
+  Sources --> W[Sync workers]
+  W --> DB[(PostgreSQL)]
+  W -. missing vendor/product .-> LLM[LLM extraction<br/>Ollama · Gemini · Mistral · OpenAI]
+  LLM --> DB
+  DB --> F{Subscriptions,<br/>assets & filters}
+  F --> Q[Asynq queue + Redis buffer]
+  Q --> OUT[Email digests · Webhooks]
+  DB --> UI[Dashboard · RSS · gRPC · public SEO pages]
+```
+
+## Features
+
+### Threat intelligence
+- **NVD sync** with batch processing (200 CVEs per run) and automated 30-day refresh cycles for existing records.
+- **CISA KEV** synchronization, including the `knownRansomwareCampaignUse` flag, plus a public OSINT threat-intel feed (with a curated fallback baseline) that maps ransomware campaigns and threat actors to CVEs.
+- **EPSS** exploit-prediction scores, **OSV** data and **GreyNoise** activity with stale-data detection.
+- **Vendor advisories** from CISA, Microsoft, Cisco, Red Hat, Ubuntu and more (RSS 1.0, 2.0 and Atom), stored only when they match a known CVE.
+- **Community signals**: Hacker News and Reddit discussions with a social heat score, and a GitHub "Buzz" meter for public PoCs.
+- **CPE-based vendor and product detection** with categories (application, OS, hardware), multi-product JSONB storage backed by a GIN index, and vendor-name normalization (`microsoft_corp` → `Microsoft`).
+- **CWE classification** with server-side name mapping for entries missing NVD metadata, and duplicate detection across sources.
+- **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [LLM Intelligence](#-llm-intelligence-optional)).
+
+### Prioritization and alerting
+- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and `regex:` terms, combined with `&&` and `||`.
+- **Asset-linked monitoring** that maps CVEs to your infrastructure via keywords, with P0–P3 priorities.
+- **Alert routing** to different channels by severity or risk profile.
+- **Smart batching**: a Redis-backed buffer groups related threats into one digest; weekly summary emails.
+- **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
+- **Webhooks** with SSRF/DNS protection, and token-authenticated personal **RSS feeds**.
+- **Tiered quotas** for subscriptions and assets per user and team.
+
+### Analyst workspace
+- High-density dashboard with interactive column sorting, multi-variable filtering, risk distribution and top-15 CWE charts, and a compact mode for large lists.
+- Live activity stream (Server-Sent Events over Redis Pub/Sub) and a full audit log of status changes and acknowledgments.
+- Teams, guided onboarding tours and skeleton loading states.
+- Public threat-intelligence pages with Schema.org JSON-LD, Open Graph tags, `sitemap.xml` and `robots.txt` for the top 1000 threats.
+
+### Operations
+- Self-healing health checks for the sync workers, Sentry error tracking and CI performance benchmarks.
+- Unauthenticated gRPC query interface on `127.0.0.1:9091` by default (`GRPC_BIND_ADDR`).
+- Dependabot updates for Go and npm.
 
 ## 🤖 LLM Intelligence (Optional)
 
-Vulfixx can use Large Language Models to "fill in the blanks" when official NVD metadata is missing or incomplete. This is especially useful for older CVEs or non-standard reports.
+Vulfixx can use Large Language Models to fill in vendor, product and version data when official NVD metadata is missing or incomplete. This is especially useful for older CVEs or non-standard reports. `LLM_PROVIDER` accepts a comma-separated fallback chain, for example `gemini,mistral`.
 
 ### Local LLM Setup (Recommended)
-By default, Vulfixx is configured to use **Ollama** for private, local, and free CPU-based extraction.
-1. Start the services: `docker-compose up -d`.
-2. Download a model to the local container:
-   ```bash
-   docker exec -it vulfixx-ollama-1 ollama pull phi3
-   ```
-3. The worker will now automatically use the local model for any CVE missing vendor/product data.
+By default, Vulfixx uses **Ollama** for private, local, and free CPU-based extraction.
+1. Start the services: `docker compose up -d`.
+2. On first start, the `ollama` container pulls `qwen2.5:3b` and builds the tuned extraction model from it. The model keeps the name `phi3-vulfixx` (the default `LLM_MODEL`) for configuration compatibility. Follow progress with `docker compose logs -f ollama`.
+3. The worker then automatically uses the local model for any CVE missing vendor/product data.
 
 ### Cloud LLM Setup
-If you prefer higher performance, you can use **Google Gemini**:
-1. Obtain a Gemini API Key from Google AI Studio.
-2. Set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=your_key` in your environment.
+If you prefer higher accuracy and speed, use **Google Gemini** or **Mistral**:
+1. Obtain an API key from Google AI Studio or Mistral.
+2. Set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=your_key` (or `LLM_PROVIDER=mistral` and `MISTRAL_API_KEY=your_key`) in your environment.
 
 ### OpenAI Compatible API Setup
 You can also use custom/local endpoints compatible with the OpenAI Chat Completions API (such as local LLM proxies or custom workspaces):
 1. Configure `LLM_PROVIDER=openai` in your environment.
 2. Set `OPENAI_ENDPOINT` (required, no default; e.g. `https://your-openai-compatible-host/v1`), `OPENAI_MODEL` (e.g. `kilo-auto/free`), and `OPENAI_API_KEY` (optional).
 
-## 🏗️ Architecture
-The application follows a modular architecture designed to prevent monolithic files and improve domain separation.
-
-### Web Layer (`internal/web`)
-- **`base.go`**: Core middlewares (Auth, Admin, Proxy, Security), template rendering, and global stats caching.
-- **`auth_handlers.go`**: User identity, registration, and email verification.
-- **`dashboard_handlers.go`**: CVE monitoring, interactive sorting, status updates, and notes management.
-- **`subscription_handlers.go`**: Keyword subscriptions, RSS feeds, and alert actions.
-- **`asset_handlers.go`**: IT Asset inventory and keyword mapping.
-- **`activity_handlers.go`**: Audit logging and JSON activity exports.
-- **`alert_handlers.go`**: Chronological notification history.
-- **`admin_handlers.go`**: Administrative user management.
-
-### Worker Layer (`internal/worker`)
-- **`alert_worker.go`**: CVE queue processing and multi-variable filtering.
-- **`alert_buffer.go`**: Redis-backed digest creation and delivery delay logic.
-- **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
-- **`email_worker.go`**: SMTP delivery and verification email queue.
-- **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
-- **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
-- **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).
-- **`sync_threat_intel.go`**: Automated synchronization of public OSINT threat intelligence feeds mapping active Ransomware Campaigns and targeting Threat Actors to CVE records, supported by curated baseline fallback data.
-- **`sync_advisory_rss.go`**: Generalized multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, AWS, VMware, Oracle, GitHub, CERT-EU, FortiGuard, Cisco, Red Hat, Ubuntu, and ZDI. Implements a **"matched-only" policy** via `processAdvisoryFeed` (must contain valid CVE-ID) and `integrateAdvisoryCVE` (only syncs if the CVE already exists in the database) to prevent data bloat.
-- **`sync_epss.go`**: Probability-based risk scoring (FIRST EPSS).
-- **`cron_worker.go`**: Scheduled tasks (Weekly summaries).
-
-## ⚡ Core System Hardening & Performance
-
-Vulfixx is hardened with enterprise-grade system improvements designed for high-availability, performance, and transactional safety:
-- **Redis-Backed Session Store**: Migrated from client-side cookie stores to server-side Redis session storage using `github.com/rbcervilla/redisstore/v9`, enabling instant session revocation and enhanced security. Retains an automatic, secure encrypted `CookieStore` fallback for local or test environments without a running Redis instance.
-- **Standardized Structured Logging (`log/slog`)**: Global transition to standard library structured logging (`log/slog`) with context support. Configured to output clean, high-performance JSON logs in production for ingestion by log collectors, and a human-readable structured output in development environments.
-- **Database Connection Pool Optimization (`pgxpool`)**: Configured customized connection pool limits explicitly (`MaxConns = 25`, `MinConns = 5`, `MaxConnLifetime = 30m`, `MaxConnIdleTime = 15m`) to guarantee ready warmed connections and prevent database connection starvation.
-- **Worker Graceful Shutdown & Atomic Sync Transactions**: Enhanced background synchronization processes (NVD, CISA KEV, RSS Advisory feeds) to run in atomic Postgres database transactions (`pgx.Tx`), ensuring incomplete sync operations are safely rolled back on failure or worker shutdown. All sync loops validate active context cancellation (`ctx.Done()`) at iteration boundaries for clean graceful exits.
-- **Decoupled Task Queue Architecture (Asynq)**: Shifts heavy background tasks (alert evaluations, verification emails, and email changes) off the HTTP flow using `github.com/hibiken/asynq` with automated exponential backoff retries.
-- **High-Performance Routing Layer (Chi)**: Replaced Gorilla Mux with modern standard-compliant `github.com/go-chi/chi/v5` featuring sub-routing, timeout propagation, and custom rate-limiting middleware.
-- **Secure gRPC Query Interface**: Exposes a secondary high-speed gRPC server on port `:9091` (bound to `127.0.0.1` by default via `GRPC_BIND_ADDR`; the service is unauthenticated) to support sub-millisecond external CVE intelligence queries.
-- **Real-time Activity Stream (SSE)**: Streams live audit log activities directly to the dashboard utilizing Server-Sent Events (SSE) backed by Redis Pub/Sub.
-- **Optimistic Locking & Concurrency Control**: Uses version columns on target entities to prevent conflicting updates during manual analyst modifications.
-- **Exclusively Argon2id Password Hashing**: Fully eliminated legacy Bcrypt support in favor of the more modern, computationally intensive Argon2id algorithm, hardened with pre-computed timing-safe dummy verification to completely neutralize side-channel user enumeration attempts.
-
-## Getting Started
-
-### Prerequisites
-
-- [Docker](https://www.docker.com/get-started)
-- [Docker Compose](https://docs.docker.com/compose/install/)
-- [Go 1.27.3](https://golang.org/dl/) (optional, for local development)
-- [act](https://github.com/nektos/act) (optional, for running GitHub Actions locally)
-
-### Installation
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/arumes31/vulfixx.git
-   cd vulfixx
-   ```
-
-2. Configure environment variables in `docker-compose.yml`:
-   - `SMTP_HOST`: Your external SMTP server address.
-   - `SMTP_PORT`: SMTP server port (e.g., 587).
-   - `SMTP_USER`: SMTP username.
-   - `SMTP_PASS`: SMTP password.
-   - `SESSION_KEY`: A secure random string for session signing.
-   - `CSRF_KEY`: A secure random string for CSRF protection (exactly 32 bytes).
-
-3. Start the application:
-   ```bash
-   docker-compose up --build
-   ```
-
-### Running with GHCR (GitHub Container Registry)
-
-If you prefer not to build the image locally, you can use the pre-built image from GHCR:
-
-```bash
-docker-compose -f docker-compose.ghcr.yml up
-```
-
-The application will be available at `http://localhost:8080`.
-
 ## Configuration
 
-The application is configured via environment variables in the `docker-compose.yml` file:
+The application is configured via environment variables, which `docker-compose.yml` reads from `.env`. Compose requires `DB_PASSWORD`, `ENCRYPTION_KEY`, `SESSION_KEY`, `CSRF_KEY`, `WEBHOOK_SECRET`, `SMTP_PASS`, `ADMIN_PASSWORD` and `ADMIN_TOTP_SECRET` in every `APP_ENV`; the defaults below apply to the remaining variables.
+
+<details>
+<summary><b>All application variables</b></summary>
 
 | Variable | Description | Default |
 |----------|-------------|---------|
@@ -180,6 +143,8 @@ The application is configured via environment variables in the `docker-compose.y
 | `SMTP_MAILFROM`| Sender address for emails (defaults to `SMTP_USER`) | `alerts@example.com` |
 | `SESSION_KEY`| Session signing key | `supersecretkey...` |
 | `CSRF_KEY` | CSRF protection key (32 bytes) | `0123456789...` |
+| `ENCRYPTION_KEY` | Data encryption key (32 bytes, required by Compose) | `(empty)` |
+| `WEBHOOK_SECRET` | HMAC key for signing outgoing webhooks (`X-Vulfixx-Signature`, required by Compose) | `(empty)` |
 | `SECURE_COOKIE` | Enable secure cookie flag (for HTTPS) | `true` |
 | `BASE_URL` | Application base URL | `http://localhost:8080` |
 | `ADMIN_EMAIL`| Seed administrator email | `admin@example.com` |
@@ -210,6 +175,8 @@ The application is configured via environment variables in the `docker-compose.y
 | `OPENAI_ENDPOINT`| Endpoint for OpenAI Compatible provider (required when `openai` is in `LLM_PROVIDER`) | `(empty)` |
 | `LLM_DEBUG` | Enable raw LLM prompt/response logging (`true`/`false`) | `false` |
 
+</details>
+
 ### Ollama Server Tuning (Ollama container only)
 
 | Variable | Description | Default |
@@ -221,7 +188,55 @@ The application is configured via environment variables in the `docker-compose.y
 | `OLLAMA_DEBUG` | Enable verbose Ollama server logs | `1` |
 
 > **Security Warning:** The default seed values for `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_TOTP_SECRET` are insecure and must be changed before deploying to production. Please generate a strong password and a unique base32 TOTP secret. It is highly recommended to rotate the seeded admin credentials and remove defaults from any production configuration.
+
+## 🏗️ Architecture
+The application follows a modular architecture designed to prevent monolithic files and improve domain separation.
+
+<details>
+<summary><b>Key files by layer</b></summary>
+
+### Web Layer (`internal/web`)
+- **`base.go`**: Core middlewares (Auth, Admin, Proxy, Security), template rendering, and global stats caching.
+- **`auth_handlers.go`**: User identity, registration, and email verification.
+- **`dashboard_handlers.go`**: CVE monitoring, interactive sorting, status updates, and notes management.
+- **`subscription_handlers.go`**: Keyword subscriptions, RSS feeds, and alert actions.
+- **`asset_handlers.go`**: IT Asset inventory and keyword mapping.
+- **`activity_handlers.go`**: Audit logging and JSON activity exports.
+- **`alert_handlers.go`**: Chronological notification history.
+- **`admin_handlers.go`**: Administrative user management.
+
+### Worker Layer (`internal/worker`)
+- **`alert_worker.go`**: CVE queue processing and multi-variable filtering.
+- **`alert_buffer.go`**: Redis-backed digest creation and delivery delay logic.
+- **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
+- **`email_worker.go`**: SMTP delivery and verification email queue.
+- **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
+- **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
+- **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).
+- **`sync_threat_intel.go`**: Automated synchronization of public OSINT threat intelligence feeds mapping active Ransomware Campaigns and targeting Threat Actors to CVE records, supported by curated baseline fallback data.
+- **`sync_advisory_rss.go`**: Generalized multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, AWS, VMware, Oracle, GitHub, CERT-EU, FortiGuard, Cisco, Red Hat, Ubuntu, and ZDI. Implements a **"matched-only" policy** via `processAdvisoryFeed` (must contain valid CVE-ID) and `integrateAdvisoryCVE` (only syncs if the CVE already exists in the database) to prevent data bloat.
+- **`sync_epss.go`**: Probability-based risk scoring (FIRST EPSS).
+- **`cron_worker.go`**: Scheduled tasks (Weekly summaries).
+
+</details>
+
+## ⚡ Core System Hardening & Performance
+
+Vulfixx is hardened with enterprise-grade system improvements designed for high-availability, performance, and transactional safety:
+- **Redis-Backed Session Store**: Migrated from client-side cookie stores to server-side Redis session storage using `github.com/rbcervilla/redisstore/v9`, enabling instant session revocation and enhanced security. Retains an automatic, secure encrypted `CookieStore` fallback for local or test environments without a running Redis instance.
+- **Standardized Structured Logging (`log/slog`)**: Global transition to standard library structured logging (`log/slog`) with context support. Configured to output clean, high-performance JSON logs in production for ingestion by log collectors, and a human-readable structured output in development environments.
+- **Database Connection Pool Optimization (`pgxpool`)**: Configured customized connection pool limits explicitly (`MaxConns = 25`, `MinConns = 5`, `MaxConnLifetime = 30m`, `MaxConnIdleTime = 15m`) to guarantee ready warmed connections and prevent database connection starvation.
+- **Worker Graceful Shutdown & Atomic Sync Transactions**: Enhanced background synchronization processes (NVD, CISA KEV, RSS Advisory feeds) to run in atomic Postgres database transactions (`pgx.Tx`), ensuring incomplete sync operations are safely rolled back on failure or worker shutdown. All sync loops validate active context cancellation (`ctx.Done()`) at iteration boundaries for clean graceful exits.
+- **Decoupled Task Queue Architecture (Asynq)**: Shifts heavy background tasks (alert evaluations, verification emails, and email changes) off the HTTP flow using `github.com/hibiken/asynq` with automated exponential backoff retries.
+- **High-Performance Routing Layer (Chi)**: Replaced Gorilla Mux with modern standard-compliant `github.com/go-chi/chi/v5` featuring sub-routing, timeout propagation, and custom rate-limiting middleware.
+- **Secure gRPC Query Interface**: Exposes a secondary high-speed gRPC server on port `:9091` (bound to `127.0.0.1` by default via `GRPC_BIND_ADDR`; the service is unauthenticated) to support sub-millisecond external CVE intelligence queries.
+- **Real-time Activity Stream (SSE)**: Streams live audit log activities directly to the dashboard utilizing Server-Sent Events (SSE) backed by Redis Pub/Sub.
+- **Optimistic Locking & Concurrency Control**: Uses version columns on target entities to prevent conflicting updates during manual analyst modifications.
+- **Exclusively Argon2id Password Hashing**: Fully eliminated legacy Bcrypt support in favor of the more modern, computationally intensive Argon2id algorithm, hardened with pre-computed timing-safe dummy verification to completely neutralize side-channel user enumeration attempts.
+
 ## Development
+
+For local development you need [Go 1.27.4](https://go.dev/dl/), Node.js for the Tailwind CSS build (`npm run build`), and optionally [act](https://github.com/nektos/act) to run the GitHub Actions pipeline locally.
 
 ### Dependency override
 
@@ -247,19 +262,19 @@ $env:CGO_ENABLED="1"
 go test -race ./...
 ```
 
-Or use the automated test script with coverage:
+To run the dashboard handler benchmark:
 ```bash
-./run_all_tests.sh
+./test_perf.sh
 ```
 
 ### CI/CD Pipeline
 
 This project uses a modern GitHub Actions pipeline (`.github/workflows/docker-build.yml`) for continuous integration:
-- **Environment**: All CI jobs run in a **Go 1.27.3** containerized environment.
+- **Environment**: All CI jobs run in a **Go 1.27.4** containerized environment.
 - **Unit Testing**: Automated Go tests to ensure logic correctness.
 - **Linting**: Strict code quality checks with `golangci-lint` (v2.x).
 - **Security Scanning**:
-  - **Gsec**: Static Analysis (SAST) with `gosec`.
+  - **Gosec**: Static Analysis (SAST) with `gosec`.
   - **Govul**: Vulnerability scanning with `govulncheck`.
   - **Godep**: Dependency security scanning with `osv-scanner`.
 - **Styling**: Modernized CSS pipeline with **Tailwind CSS v4** for high-performance, zero-runtime styling.
@@ -274,18 +289,6 @@ Or run specific jobs:
 act -j test
 act -j lint
 ```
-
-### Local Development Scripts
-
-For convenience, several shell scripts are provided to automate common tasks:
-- **`run_all_tests.sh`**: Runs all tests with coverage and displays a summary.
-- **`test_lint.sh`**: Executes `golangci-lint` with the project's configuration.
-- **`fix_worker_panic.sh`**: Utility for patching specific worker edge cases.
-- **`fix_errcheck.sh`**: Utility for automated error checking fixes.
-
-- **Public SEO Dashboard**: High-performance public threat intelligence portal with built-in Schema.org JSON-LD structured data and Open Graph meta-tags for search engine authority.
-- **Sitemap & Search Discovery**: Automated generation of `sitemap.xml` and `robots.txt` for efficient crawling of the top 1000 threats.
-- **CSP Nonce Hardening**: Advanced Content Security Policy implementation using unique per-request nonces for all inline script execution.
 
 ## 🗄️ Database Migrations (Goose)
 
