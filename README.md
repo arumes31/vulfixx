@@ -65,7 +65,7 @@ flowchart LR
   DB --> F{Subscriptions,<br/>assets & filters}
   F --> Q[Asynq queue + Redis buffer]
   Q --> OUT[Email digests · Webhooks]
-  DB --> UI[Dashboard · RSS · gRPC · public SEO pages]
+  DB --> UI[Dashboard · RSS · public SEO pages]
 ```
 
 ## Features
@@ -97,7 +97,6 @@ flowchart LR
 
 ### Operations
 - Self-healing health checks for the sync workers, Sentry error tracking and CI performance benchmarks.
-- Unauthenticated gRPC query interface on `127.0.0.1:9091` by default (`GRPC_BIND_ADDR`).
 - Dependabot updates for Go and npm.
 
 ## 🤖 LLM Intelligence (Optional)
@@ -154,8 +153,6 @@ The application is configured via environment variables, which `docker-compose.y
 | `NVD_API_KEY`| NIST NVD API Key (for higher rate limits) | `(empty)` |
 | `NVD_API_URL`| Custom NVD API endpoint (optional) | `https://...` |
 | `APP_ENV` | Application environment (`development`, `production`). `docker-compose.yml` now also defaults to `production`; set `development` explicitly for local work | `production` |
-| `GRPC_BIND_ADDR` | Listen address of the unauthenticated gRPC service | `127.0.0.1` |
-| `GRPC_PORT` | gRPC service port | `9091` |
 | `PORT` | Application server port | `8080` |
 | `SENTRY_DSN` | Sentry DSN for error reporting | `(empty)` |
 | `LLM_PROVIDER`| LLM provider chain, comma-separated (`ollama`, `gemini`, `mistral`, `openai`) | `ollama` |
@@ -229,7 +226,6 @@ Vulfixx is hardened with enterprise-grade system improvements designed for high-
 - **Worker Graceful Shutdown & Atomic Sync Transactions**: Enhanced background synchronization processes (NVD, CISA KEV, RSS Advisory feeds) to run in atomic Postgres database transactions (`pgx.Tx`), ensuring incomplete sync operations are safely rolled back on failure or worker shutdown. All sync loops validate active context cancellation (`ctx.Done()`) at iteration boundaries for clean graceful exits.
 - **Decoupled Task Queue Architecture (Asynq)**: Shifts heavy background tasks (alert evaluations, verification emails, and email changes) off the HTTP flow using `github.com/hibiken/asynq` with automated exponential backoff retries.
 - **High-Performance Routing Layer (Chi)**: Replaced Gorilla Mux with modern standard-compliant `github.com/go-chi/chi/v5` featuring sub-routing, timeout propagation, and custom rate-limiting middleware.
-- **Secure gRPC Query Interface**: Exposes a secondary high-speed gRPC server on port `:9091` (bound to `127.0.0.1` by default via `GRPC_BIND_ADDR`; the service is unauthenticated) to support sub-millisecond external CVE intelligence queries.
 - **Real-time Activity Stream (SSE)**: Streams live audit log activities directly to the dashboard utilizing Server-Sent Events (SSE) backed by Redis Pub/Sub.
 - **Optimistic Locking & Concurrency Control**: Uses version columns on target entities to prevent conflicting updates during manual analyst modifications.
 - **Exclusively Argon2id Password Hashing**: Fully eliminated legacy Bcrypt support in favor of the more modern, computationally intensive Argon2id algorithm, hardened with pre-computed timing-safe dummy verification to completely neutralize side-channel user enumeration attempts.
