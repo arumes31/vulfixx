@@ -1,10 +1,14 @@
 package web
 
 import (
+	"fmt"
+	"html/template"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
+	"sync"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -12,6 +16,70 @@ import (
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
+
+var (
+	sharedTemplates     map[string]*template.Template
+	sharedTemplatesOnce sync.Once
+	sharedMiniRedis     *miniredis.Miniredis
+	sharedMiniRedisOnce sync.Once
+	sharedMiniRedisMu   sync.Mutex
+)
+
+func getSharedTemplates(a *App) map[string]*template.Template {
+	sharedTemplatesOnce.Do(func() {
+		sharedTemplates = make(map[string]*template.Template)
+		funcs := a.GetTemplateFuncs()
+		templateDir := findTemplatesDir()
+		if templateDir == "" {
+			return
+		}
+
+		baseFile := filepath.Join(templateDir, "base.html")
+		files, err := filepath.Glob(filepath.Join(templateDir, "*.html"))
+		if err != nil {
+			return
+		}
+
+		for _, file := range files {
+			name := filepath.Base(file)
+			if name == "base.html" {
+				continue
+			}
+			tmpl, err := template.New(name).Funcs(funcs).ParseFiles(baseFile, file)
+			if err != nil {
+				continue
+			}
+			sharedTemplates[name] = tmpl
+		}
+	})
+
+	res := make(map[string]*template.Template, len(sharedTemplates))
+	for k, v := range sharedTemplates {
+		if cloned, err := v.Clone(); err == nil {
+			res[k] = cloned
+		} else {
+			res[k] = v
+		}
+	}
+	return res
+}
+
+func getSharedMiniRedis(t *testing.T) *miniredis.Miniredis {
+	t.Helper()
+	sharedMiniRedisOnce.Do(func() {
+		var err error
+		sharedMiniRedis, err = miniredis.Run()
+		if err != nil {
+			panic(fmt.Sprintf("failed to start shared miniredis: %v", err))
+		}
+	})
+	t.Cleanup(func() {
+		sharedMiniRedisMu.Lock()
+		sharedMiniRedis.FlushAll()
+		sharedMiniRedisMu.Unlock()
+	})
+	return sharedMiniRedis
+}
 
 type MockMailer struct {
 	SentEmails []struct {
@@ -38,18 +106,16 @@ func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 		t.Fatalf("could not find templates directory")
 	}
 
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatalf("failed to start miniredis: %v", err)
-	}
-	t.Cleanup(mr.Close)
+	mr := getSharedMiniRedis(t)
 
 	redisClient := redis.NewClient(&redis.Options{
 		Addr: mr.Addr(),
 	})
 
 	app := NewApp(mock, redisClient, sessions.NewCookieStore([]byte("test-secret")), &MockMailer{})
-	_ = app.InitTemplatesWithFuncs()
+	app.TemplateMu.Lock()
+	app.TemplateMap = getSharedTemplates(app)
+	app.TemplateMu.Unlock()
 
 	return app
 }

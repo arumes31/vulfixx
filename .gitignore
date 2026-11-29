@@ -102,3 +102,11 @@ graphify/
 
 # Local Claude Code tooling config
 .claudeignore
+
+# Go cache and tool directories
+.go/
+.gocache/
+
+# Syncthing
+.stfolder/
+.stignore

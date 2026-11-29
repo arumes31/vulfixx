@@ -70,10 +70,27 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # github.workspace is the host path in container jobs; $GITHUB_WORKSPACE is the mounted one.
+      - name: Use workspace Go caches
+        run: |
+          apk add --no-cache tar # actions/cache needs GNU tar; Alpine ships busybox tar
+          echo "GOPATH=$GITHUB_WORKSPACE/.go" >> "$GITHUB_ENV"
+          echo "GOCACHE=$GITHUB_WORKSPACE/.gocache" >> "$GITHUB_ENV"
+      - name: Cache Go build and modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .gocache
+            .go/pkg/mod
+          key: ${{ runner.os }}-go-test-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-test-
       - name: Install dependencies
         run: apk add --no-cache git build-base
       - name: Run tests
-        run: go test -v -race ./...
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          go test -v -race ./...
 
   lint:
     name: Lint Codebase
@@ -86,10 +103,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # github.workspace is the host path in container jobs; $GITHUB_WORKSPACE is the mounted one.
+      - name: Use workspace Go caches
+        run: |
+          apk add --no-cache tar # actions/cache needs GNU tar; Alpine ships busybox tar
+          echo "GOPATH=$GITHUB_WORKSPACE/.go" >> "$GITHUB_ENV"
+          echo "GOCACHE=$GITHUB_WORKSPACE/.gocache" >> "$GITHUB_ENV"
+      - name: Cache Go tools and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .go/bin
+            .gocache
+            .go/pkg/mod
+          key: ${{ runner.os }}-go-tools-golangci-v2.14.0-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-golangci-v2.14.0-
       - name: Run golangci-lint
         run: |
-          go install -v github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
-          GOFLAGS="-buildvcs=false" $(go env GOPATH)/bin/golangci-lint run --timeout=10m
+          export PATH="$GOPATH/bin:$PATH"
+          if [ ! -f "$GOPATH/bin/golangci-lint" ]; then
+            go install -v github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+          fi
+          GOFLAGS="-buildvcs=false" golangci-lint run --timeout=10m
 
   gsec:
     name: Gsec (Static Analysis)
@@ -102,10 +138,32 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # github.workspace is the host path in container jobs; $GITHUB_WORKSPACE is the mounted one.
+      - name: Use workspace Go caches
+        run: |
+          apk add --no-cache tar # actions/cache needs GNU tar; Alpine ships busybox tar
+          echo "GOPATH=$GITHUB_WORKSPACE/.go" >> "$GITHUB_ENV"
+          echo "GOCACHE=$GITHUB_WORKSPACE/.gocache" >> "$GITHUB_ENV"
+      - name: Cache Go tools and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .go/bin
+            .gocache
+            .go/pkg/mod
+          key: ${{ runner.os }}-go-tools-gosec-7b1b5ce-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-gosec-7b1b5ce-
       - name: Install Gosec
-        run: apk add --no-cache git && go install github.com/securego/gosec/v2/cmd/gosec@7b1b5cebe007d62fb58eacb90fc571112939ec30
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          if [ ! -f "$GOPATH/bin/gosec" ]; then
+            apk add --no-cache git && go install github.com/securego/gosec/v2/cmd/gosec@7b1b5cebe007d62fb58eacb90fc571112939ec30
+          fi
       - name: Run Gosec Security Scanner
-        run: gosec ./...
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          gosec ./...
 
   govul:
     name: Govul (Vulnerability Check)
@@ -118,10 +176,32 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # github.workspace is the host path in container jobs; $GITHUB_WORKSPACE is the mounted one.
+      - name: Use workspace Go caches
+        run: |
+          apk add --no-cache tar # actions/cache needs GNU tar; Alpine ships busybox tar
+          echo "GOPATH=$GITHUB_WORKSPACE/.go" >> "$GITHUB_ENV"
+          echo "GOCACHE=$GITHUB_WORKSPACE/.gocache" >> "$GITHUB_ENV"
+      - name: Cache Go tools and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .go/bin
+            .gocache
+            .go/pkg/mod
+          key: ${{ runner.os }}-go-tools-govulncheck-v1.7.0-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-govulncheck-v1.7.0-
       - name: Install Govulncheck
-        run: apk add --no-cache git && go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          if [ ! -f "$GOPATH/bin/govulncheck" ]; then
+            apk add --no-cache git && go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          fi
       - name: Run Govulncheck
-        run: govulncheck ./...
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          govulncheck ./...
 
   godep:
     name: Godep (Dependency Scan)
@@ -129,15 +209,34 @@ jobs:
     timeout-minutes: 15
     container:
       image: golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+    # Keep GOPATH out of the workspace: `osv-scanner -r .` would scan the module cache.
+    env:
+      GOPATH: /tmp/gopath
+      GOCACHE: /tmp/gocache
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install GNU tar for actions/cache
+        run: apk add --no-cache tar
+      - name: Cache OSV Scanner binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/gopath/bin
+          key: ${{ runner.os }}-go-tools-osv-v2.6.0-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-osv-v2.6.0-
       - name: Install OSV Scanner
-        run: apk add --no-cache git && go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.6.0
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          if [ ! -f "$GOPATH/bin/osv-scanner" ]; then
+            apk add --no-cache git && go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.6.0
+          fi
       - name: Run OSV Scanner
-        run: osv-scanner scan source -r .
+        run: |
+          export PATH="$GOPATH/bin:$PATH"
+          osv-scanner scan source -r .
 
   build:
     name: Build & Push Image

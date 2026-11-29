@@ -326,11 +326,18 @@ The codebase has undergone a comprehensive security audit (April 2026) using aut
 - **Session Security**: Enforced `SameSite=Lax` cookie policy and made `sslmode` configurable for secure production database connections.
 - **SQL Injection Prevention**: 100% migration to parameterized queries via `pgx/v5` for all search and filter logic.
 
-### Automated Checks
+### Automated Checks & CI Performance
 The CI pipeline automatically runs:
-- `golangci-lint`: For code quality and best practices.
-- `gosec`: For vulnerability scanning and static security analysis.
-- `go test`: Comprehensive unit and integration test suite.
+- `golangci-lint`: High-performance linting with persistent build and tool caching.
+- `gosec`: Vulnerability scanning and static security analysis with binary caching.
+- `go test`: Parallelized unit and integration test suite with template cloning and Redis connection pooling.
+- `govulncheck` & `osv-scanner`: Dependency vulnerability scans with cached tool binaries.
+- `Docker Build & Push`: Decoupled pipeline with Trivy vulnerability scanning.
+
+To run checks locally before pushing:
+```bash
+./scripts/pre-push.sh
+```
 
 ## License
 
