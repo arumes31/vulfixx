@@ -23,6 +23,11 @@ import (
 
 var defaultNVDBaseURL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+const (
+	nvdSyncOverlap     = 15 * time.Minute
+	nvdMaxLastModRange = 120 * 24 * time.Hour // NVD rejects longer lastModStartDate..lastModEndDate ranges
+)
+
 type NVDCVE struct {
 	ID           string `json:"id"`
 	Published    string `json:"published"`
@@ -126,7 +131,14 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 			slog.Error("Worker: Error getting last sync time for incremental sync", "error", err)
 			return
 		}
-		params.Set("lastModStartDate", lastSync.Format(time.RFC3339))
+		// Overlap the previous window (upserts are idempotent and alerts deduplicated)
+		// and stay within NVD's 120-day limit on lastMod ranges; a long gap is
+		// caught up one window per run.
+		start := lastSync.Add(-nvdSyncOverlap)
+		if endTime.Sub(start) > nvdMaxLastModRange {
+			endTime = start.Add(nvdMaxLastModRange)
+		}
+		params.Set("lastModStartDate", start.Format(time.RFC3339))
 		params.Set("lastModEndDate", endTime.Format(time.RFC3339))
 	}
 
@@ -134,6 +146,9 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 
 	retryCount := 0
 	const maxNVDRetries = 5
+	// Any failed save or alert enqueue keeps the cursor where it is, so the next
+	// run fetches the window again instead of skipping those CVEs.
+	failed := false
 
 	for {
 		select {
@@ -216,8 +231,11 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 
 		if err := w.upsertCVEs(ctx, nvdResp.Vulnerabilities, isBackfill); err != nil {
-			slog.Error("Worker: NVD upsert failed, aborting sync", "error", err)
-			return
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("Worker: NVD batch had failures, sync cursor will not advance", "error", err)
+			failed = true
 		}
 
 		slog.Info("Worker: [NVD] Successfully upserted batch of CVEs", "batch_size", len(nvdResp.Vulnerabilities), "processed", startIndex+len(nvdResp.Vulnerabilities), "total", nvdResp.TotalResults)
@@ -243,6 +261,10 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 	}
 
+	if failed {
+		slog.Error("Worker: NVD sync finished with failures; keeping the previous sync cursor for a retry")
+		return
+	}
 	w.updateLastSyncTime(ctx, endTime)
 	if isBackfill {
 		w.clearBackfillProgress(ctx)
@@ -533,6 +555,7 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 
 	consecutiveLLMFailures := 0
 	skipLLMForBatch := false
+	var errs []error
 
 	totalInBatch := len(entries)
 	slog.Info("Worker: [NVD] Preparing batch", "count", totalInBatch, "is_backfill", isBackfill)
@@ -569,6 +592,7 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 		successfulCVEs, err := w.executeCVEBatchUpsert(ctx, []models.CVE{model})
 		if err != nil {
 			slog.Error("Worker: Error upserting CVE to DB", "cve_id", model.CVEID, "error", err)
+			errs = append(errs, fmt.Errorf("upsert %s: %w", model.CVEID, err))
 			continue
 		}
 
@@ -592,11 +616,14 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 			if !isBackfill {
 				if err := w.enqueueAlertsForCVE(ctx, savedModel); err != nil {
 					slog.Error("Worker: Error enqueuing alerts for CVE", "cve_id", savedModel.CVEID, "error", err)
+					errs = append(errs, err)
 				}
 			}
 		}
 	}
-	return nil
+	// Mapping errors (bad dates) are permanent and skipped above; only DB and
+	// enqueue failures are returned, since a retry can fix those.
+	return errors.Join(errs...)
 }
 
 func (w *Worker) getLastSyncTime(ctx context.Context) (time.Time, error) {

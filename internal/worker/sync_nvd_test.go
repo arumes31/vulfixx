@@ -5,14 +5,18 @@ import (
 	"cve-tracker/internal/config"
 	"cve-tracker/internal/db"
 	"cve-tracker/internal/models"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestGetBackfillProgress(t *testing.T) {
@@ -115,6 +119,70 @@ func TestEnrichCVEWithVendorProduct_KeepsLLMProductsAlongsideCPE(t *testing.T) {
 	if !haveLLM || !haveCPE {
 		t.Errorf("affected products = %+v, want both CPE and LLM products", model.AffectedProducts)
 	}
+}
+
+// TestNVDIncremental_WindowAndCursor checks the requested lastMod window (overlap
+// and 120-day cap) and that the sync cursor only advances when every save worked.
+func TestNVDIncremental_WindowAndCursor(t *testing.T) {
+	orig := config.AppConfig
+	defer func() { config.AppConfig = orig }()
+	config.AppConfig.LLMProvider = "none"
+
+	var gotStart, gotEnd string
+	nvd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotStart, gotEnd = r.URL.Query().Get("lastModStartDate"), r.URL.Query().Get("lastModEndDate")
+		_, _ = w.Write([]byte(`{"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","published":"2026-01-01T00:00:00","lastModified":"2026-01-02T00:00:00","descriptions":[{"lang":"en","value":"x"}]}}]}`))
+	}))
+	defer nvd.Close()
+	t.Setenv("NVD_API_URL", nvd.URL)
+
+	lastSync := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC) // > 120 days before now
+	wantStart := lastSync.Add(-15 * time.Minute)
+	wantEnd := wantStart.Add(120 * 24 * time.Hour)
+
+	t.Run("save_failure_keeps_cursor", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		w := &Worker{Pool: mock, HTTP: http.DefaultClient, enrichmentQueue: make(chan int, 10)}
+
+		mock.ExpectQuery("SELECT last_run FROM worker_sync_stats").WillReturnRows(pgxmock.NewRows([]string{"last_run"}).AddRow(lastSync))
+		mock.ExpectBegin().WillReturnError(errors.New("db down"))
+		mock.ExpectExec("INSERT INTO worker_sync_stats") // must stay unmet
+
+		w.runFullSync(context.Background(), false, 0)
+
+		if gotStart != wantStart.Format(time.RFC3339) || gotEnd != wantEnd.Format(time.RFC3339) {
+			t.Errorf("window = %s .. %s, want %s .. %s", gotStart, gotEnd, wantStart.Format(time.RFC3339), wantEnd.Format(time.RFC3339))
+		}
+		err := mock.ExpectationsWereMet()
+		if err == nil || !strings.Contains(err.Error(), "worker_sync_stats") {
+			t.Errorf("sync cursor was advanced despite a failed save (unmet expectations: %v)", err)
+		}
+	})
+
+	t.Run("success_advances_to_window_end", func(t *testing.T) {
+		mock, _ := pgxmock.NewPool()
+		defer mock.Close()
+		w := &Worker{Pool: mock, HTTP: http.DefaultClient, enrichmentQueue: make(chan int, 10)}
+
+		mock.ExpectQuery("SELECT last_run FROM worker_sync_stats").WillReturnRows(pgxmock.NewRows([]string{"last_run"}).AddRow(lastSync))
+		mock.ExpectBegin()
+		mock.ExpectBatch().ExpectQuery("INSERT INTO cves").
+			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
+		mock.ExpectCommit()
+		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs(wantEnd).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+		// Alerts need a queue; with neither asynq nor Redis the legacy LPush would panic, so give it miniredis.
+		mr, _ := miniredis.Run()
+		defer mr.Close()
+		w.Redis = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+
+		w.runFullSync(context.Background(), false, 0)
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestNVDUpsert_DoesNotOverwriteWithEmptyValues(t *testing.T) {
