@@ -2,12 +2,15 @@ package web
 
 import (
 	"context"
+	"cve-tracker/internal/auth"
 	"cve-tracker/internal/db"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,5 +242,156 @@ func TestRevokeUserSessions(t *testing.T) {
 	app.untrackSession(ctx, 5, "b")
 	if n, _ := app.Redis.ZCard(ctx, "user_sessions:5").Result(); n != 0 {
 		t.Errorf("expected session to be untracked, %d remain", n)
+	}
+}
+
+// A guess that is still being checked must already count against the budget,
+// otherwise concurrent requests all pass a stale counter read.
+func TestLogin_InFlightAttemptCountsAgainstLimit(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock pool: %v", err)
+	}
+	defer mock.Close()
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+	app := setupTestApp(t, mock)
+	ctx := context.Background()
+	ipKey := loginIPFailureKey("192.0.2.1")
+	app.Redis.Set(ctx, ipKey, loginIPMaxFailures-1, time.Minute)
+
+	mock.ExpectQuery("SELECT id, email, password_hash").
+		WithArgs("user@example.com").
+		WillDelayFor(500 * time.Millisecond).
+		WillReturnError(errors.New("no rows"))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
+	}()
+	for i := 0; i < 50; i++ {
+		if n, _ := app.Redis.Get(ctx, ipKey).Int(); n >= loginIPMaxFailures {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	rr := postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
+	<-done
+	if !strings.Contains(rr.Body.String(), "Too many attempts") {
+		t.Errorf("second concurrent attempt must be rejected while the first is in flight")
+	}
+}
+
+// A correct password must not consume the shared per-network budget, so
+// several legitimate 2FA logins from one office IP keep working.
+func TestLogin_SuccessRefundsIPAttempt(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock pool: %v", err)
+	}
+	defer mock.Close()
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+	app := setupTestApp(t, mock)
+	ctx := context.Background()
+
+	hash, err := auth.HashPassword("password123")
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	mock.ExpectQuery("SELECT id, email, password_hash").
+		WithArgs("user@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
+			AddRow(1, "user@example.com", hash, false, false, "", false))
+	mock.ExpectExec("INSERT INTO user_activity_logs").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"password123"}}, nil)
+	if n, _ := app.Redis.Get(ctx, loginIPFailureKey("192.0.2.1")).Int(); n != 0 {
+		t.Errorf("expected IP counter 0 after a correct password, got %d", n)
+	}
+}
+
+func TestReserveAttempts_Concurrent(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock pool: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	ctx := context.Background()
+
+	var allowed atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if limited, err := app.reserveAttempts(ctx, time.Minute, []string{"rk"}, []int{5}); err == nil && !limited {
+				allowed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := allowed.Load(); got != 5 {
+		t.Errorf("expected exactly 5 attempts allowed, got %d", got)
+	}
+	if ttl := app.Redis.TTL(ctx, "rk").Val(); ttl <= 0 {
+		t.Errorf("expected counter to carry a TTL, got %v", ttl)
+	}
+}
+
+// Password re-checks in settings must share the per-account login budget, so
+// they cannot be used to brute-force a password around the login limits.
+func TestSettingsPasswordCheck_RespectsAccountLockout(t *testing.T) {
+	post := func(app *App, path, form string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		setSessionUser(t, app, req, 1, false)
+		rr := httptest.NewRecorder()
+		if path == "/settings/delete" {
+			app.DeleteAccountHandler(rr, req)
+		} else {
+			app.ChangeEmailHandler(rr, req)
+		}
+		return rr
+	}
+
+	for _, path := range []string{"/settings/delete", "/settings/email"} {
+		t.Run(path, func(t *testing.T) {
+			mock, err := pgxmock.NewPool()
+			if err != nil {
+				t.Fatalf("failed to create mock pool: %v", err)
+			}
+			defer mock.Close()
+			mock.MatchExpectationsInOrder(false)
+			oldPool := db.Pool
+			db.Pool = mock
+			defer func() { db.Pool = oldPool }()
+			app := setupTestApp(t, mock)
+			app.Redis.Set(context.Background(), loginAccountFailureKey("user@example.com"), loginAccountMaxFailures, time.Minute)
+
+			if path == "/settings/delete" {
+				mock.ExpectQuery("SELECT email FROM users WHERE id = \\$1").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
+			} else {
+				mock.ExpectQuery("SELECT email, is_totp_enabled FROM users WHERE id = \\$1").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).AddRow("user@example.com", false))
+			}
+			// The password is correct: only the lockout may reject it.
+			hash, _ := auth.HashPassword("whatever1")
+			mock.ExpectQuery("SELECT id, email, password_hash").
+				WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
+					AddRow(1, "user@example.com", hash, true, false, "", false))
+			expectBaseQueries(mock, 1)
+
+			rr := post(app, path, "password=whatever1&new_email=new%40example.com")
+			if !strings.Contains(rr.Body.String(), "Invalid password") {
+				t.Errorf("expected rejection while the account is locked, got %d: %s", rr.Code, rr.Body.String())
+			}
+		})
 	}
 }

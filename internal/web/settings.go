@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"cve-tracker/internal/auth"
 	"encoding/base64"
 	"encoding/json"
@@ -322,9 +323,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify password
-	_, err := auth.Login(r.Context(), email, password)
-	if err != nil {
+	if !a.verifyAccountPassword(r.Context(), email, password) {
 		renderError("Invalid password")
 		return
 	}
@@ -392,9 +391,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify password
-	_, err := auth.Login(r.Context(), email, password)
-	if err != nil {
+	if !a.verifyAccountPassword(r.Context(), email, password) {
 		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
 			"Email":       email,
 			"DeleteError": "Invalid password",
@@ -403,7 +400,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delete user
-	_, err = a.Pool.Exec(r.Context(), "DELETE FROM users WHERE id = $1", userID)
+	_, err := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE id = $1", userID)
 	if err != nil {
 		http.Error(w, "Error deleting account", http.StatusInternalServerError)
 		return
@@ -418,4 +415,19 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, "/register", http.StatusFound)
+}
+
+// verifyAccountPassword re-authenticates a signed-in user for a sensitive
+// settings action. It shares the per-account login failure budget, so these
+// forms cannot be used to brute-force the password around the login limits.
+func (a *App) verifyAccountPassword(ctx context.Context, email, password string) bool {
+	acctKey := loginAccountFailureKey(email)
+	if limited, _ := a.reserveAttempts(ctx, loginFailureWindow, []string{acctKey}, []int{loginAccountMaxFailures}); limited {
+		return false
+	}
+	if _, err := auth.Login(ctx, email, password); err != nil {
+		return false
+	}
+	a.clearFailures(ctx, acctKey)
+	return true
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/hibiken/asynq"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
@@ -597,11 +598,12 @@ func TestChangeEmailHandler(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to start miniredis: %v", err)
 		}
-		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-		mr.Close() // Force error
+		deadAddr := mr.Addr()
+		mr.Close() // Force the enqueue to fail; the login counters keep the shared Redis.
 
 		app := setupTestApp(t, mock)
-		app.Redis = rdb
+		app.AsynqClient = asynq.NewClient(asynq.RedisClientOpt{Addr: deadAddr})
+		defer func() { _ = app.AsynqClient.Close() }()
 
 		userID := 1
 		form := url.Values{

@@ -46,10 +46,19 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 			wantBody:   "Method not allowed",
 		},
 		{
+			name:   "Missing Captcha",
+			method: http.MethodPost,
+			formValues: map[string]string{
+				"email": "test@example.com",
+			},
+			wantBody: "Invalid captcha answer",
+		},
+		{
 			name:   "Invalid Email",
 			method: http.MethodPost,
 			formValues: map[string]string{
-				"email": "invalid",
+				"email":   "invalid",
+				"captcha": "10",
 			},
 			wantBody: "If this email is registered and unverified, a new verification link has been sent.",
 		},
@@ -88,6 +97,13 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 			}
 
 			req.RemoteAddr = "127.0.0.1:1234"
+			session, _ := app.SessionStore.Get(req, "vulfixx-session")
+			session.Values["captcha_answer"] = 10
+			cookieRR := httptest.NewRecorder()
+			_ = session.Save(req, cookieRR)
+			for _, c := range cookieRR.Result().Cookies() {
+				req.AddCookie(c)
+			}
 
 			rr := httptest.NewRecorder()
 			app.ResendVerificationInlineHandler(rr, req)
