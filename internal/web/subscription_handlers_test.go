@@ -596,3 +596,40 @@ func (e encryptedWebhookArg) Match(v interface{}) bool {
 	}
 	return true
 }
+
+// The worker treats "nginx, apache" as two keywords; the dashboard, CSV export
+// and RSS feed must match the same way instead of ILIKE-ing the whole string.
+func TestKeywordMatching_SplitsCommaSeparatedKeywords(t *testing.T) {
+	split := regexp.QuoteMeta("unnest(string_to_array(us.keyword, ','))")
+
+	where, _, _, _, _ := (&App{}).buildDashboardWhereClause(dashboardFilters{}, 1, 0)
+	if !regexp.MustCompile(split).MatchString(where) {
+		t.Errorf("dashboard WHERE does not split keywords: %s", where)
+	}
+
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	// Export: split keywords, team-less status rows only, bounded result.
+	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*ucs.team_id IS NULL.*` + split + `.*LIMIT 10000`).
+		WithArgs(1).
+		WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "cisa_kev", "published_date", "priority"}))
+	req := httptest.NewRequest("GET", "/export", nil)
+	setSessionUser(t, app, req, 1, false)
+	app.ExportCVEsHandler(httptest.NewRecorder(), req)
+
+	mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token").WithArgs("tok").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
+	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*` + split).
+		WithArgs(1, 0.0, "").
+		WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "published_date"}))
+	app.RSSFeedHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/feed?token=tok", nil))
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}

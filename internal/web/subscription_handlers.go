@@ -27,6 +27,14 @@ func escapeLikePattern(s string) string {
 	return s
 }
 
+// subscriptionKeywordMatch is true when c.description contains any of the
+// comma-separated keywords of subscription us (an empty keyword matches all),
+// the same rule the alert worker applies. Keywords are matched literally.
+const subscriptionKeywordMatch = `(us.keyword = '' OR EXISTS (
+	SELECT 1 FROM unnest(string_to_array(us.keyword, ',')) AS kw(k)
+	WHERE trim(k) <> ''
+	  AND c.description ILIKE '%' || REPLACE(REPLACE(REPLACE(trim(k), '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'))`
+
 // lookupWebhookIP resolves webhook hosts; it is a variable so tests can stub DNS.
 var lookupWebhookIP = net.LookupIP
 
@@ -476,7 +484,7 @@ func (a *App) RSSFeedHandler(w http.ResponseWriter, r *http.Request) {
 		FROM cves c
 		INNER JOIN user_subscriptions us ON us.user_id = $1
 		WHERE (
-			(c.cvss_score >= us.min_severity AND (us.keyword = '' OR c.description ILIKE '%' || REPLACE(REPLACE(REPLACE(us.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'))
+			(c.cvss_score >= us.min_severity AND ` + subscriptionKeywordMatch + `)
 			OR
 			($2 > 0 AND c.cvss_score >= $2 AND ($3 = '' OR c.description ILIKE '%' || $3 || '%' ESCAPE '\'))
 		)

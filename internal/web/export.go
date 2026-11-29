@@ -33,11 +33,12 @@ func (a *App) ExportCVEsHandler(w http.ResponseWriter, r *http.Request) {
 		SELECT DISTINCT c.cve_id, c.description, c.cvss_score, c.cisa_kev, c.published_date, COALESCE(c.priority, 'P3') as priority
 		FROM cves c
 		INNER JOIN user_subscriptions us ON us.user_id = $1
-		LEFT JOIN user_cve_status ucs ON c.id = ucs.cve_id AND ucs.user_id = $1
+		LEFT JOIN user_cve_status ucs ON c.id = ucs.cve_id AND ucs.user_id = $1 AND ucs.team_id IS NULL
 		WHERE (ucs.status IS NULL OR (ucs.status != 'resolved' AND ucs.status != 'ignored'))
 		  AND c.cvss_score >= us.min_severity
-		  AND (us.keyword = '' OR c.description ILIKE '%' || REPLACE(REPLACE(REPLACE(us.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\')
+		  AND ` + subscriptionKeywordMatch + `
 		ORDER BY c.published_date DESC
+		LIMIT 10000
 	`
 	rows, err := a.Pool.Query(r.Context(), query, userID)
 	if err != nil {
