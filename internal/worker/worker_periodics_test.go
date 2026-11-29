@@ -612,12 +612,6 @@ func TestWorker_Start_Lifecycle(t *testing.T) {
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM cves WHERE vendor IS NULL OR vendor = ''").
 		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 
-	// Mock advisory locking and stats for weekly summary task
-	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT pg_try_advisory_xact_lock\\(55667788\\)").
-		WillReturnRows(pgxmock.NewRows([]string{"locked"}).AddRow(false))
-	mock.ExpectRollback()
-
 	ctx, cancel := context.WithCancel(context.Background())
 
 	startDone := make(chan struct{})
