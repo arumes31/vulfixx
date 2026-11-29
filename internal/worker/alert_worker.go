@@ -185,16 +185,17 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 	for rows.Next() {
 		var sub models.UserSubscription
 		var email string
-		var slackURL, teamsURL string
+		var webhookURL, slackURL, teamsURL string
 		if err := rows.Scan(&sub.ID, &sub.UserID, &sub.Keyword, &sub.MinSeverity,
-			&sub.WebhookURL, &slackURL, &teamsURL,
+			&webhookURL, &slackURL, &teamsURL,
 			&sub.EnableEmail, &sub.EnableWebhook, &sub.EnableSlack, &sub.EnableTeams, &sub.EnableBrowserPush,
 			&sub.FilterLogic, &sub.AggregationMode, &email); err != nil {
 			slog.Error("Error scanning subscription row", "error", err)
 			continue
 		}
-		sub.SlackWebhookURL, _ = models.DecryptWebhook(slackURL)
-		sub.TeamsWebhookURL, _ = models.DecryptWebhook(teamsURL)
+		sub.WebhookURL = decryptWebhookURL(webhookURL)
+		sub.SlackWebhookURL = decryptWebhookURL(slackURL)
+		sub.TeamsWebhookURL = decryptWebhookURL(teamsURL)
 		if notifiedUsers[sub.UserID] {
 			continue
 		}

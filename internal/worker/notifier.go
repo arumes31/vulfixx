@@ -10,6 +10,7 @@ import (
 	"cve-tracker/internal/security"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -243,7 +244,7 @@ func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
@@ -384,13 +385,41 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return true, ""
 	}
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
+}
+
+// redactRequestError formats a client.Do error without the request URL: webhook
+// URLs carry their secret in the path and the message is stored in delivery logs.
+func redactRequestError(err error) string {
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		return err.Error()
+	}
+	host := ""
+	if u, perr := url.Parse(uerr.URL); perr == nil {
+		host = u.Hostname()
+	}
+	return fmt.Sprintf("%s %s: %v", uerr.Op, host, uerr.Err)
+}
+
+// decryptWebhookURL decrypts a stored webhook URL. Rows written before webhook
+// encryption hold the plaintext URL, which fails to decrypt (it is not base64),
+// so an http(s) value that does not decrypt is used as-is.
+func decryptWebhookURL(stored string) string {
+	plain, err := models.DecryptWebhook(stored)
+	if err == nil {
+		return plain
+	}
+	if strings.HasPrefix(stored, "http://") || strings.HasPrefix(stored, "https://") {
+		return stored
+	}
+	return ""
 }
 
 func newSafeHTTPClient(timeout time.Duration) *http.Client {

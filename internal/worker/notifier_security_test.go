@@ -4,6 +4,7 @@ import (
 	"cve-tracker/internal/models"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -86,4 +87,45 @@ func TestNotifier_Security(t *testing.T) {
 			t.Logf("Correctly blocked invalid scheme: %s", err)
 		}
 	})
+}
+
+func TestNotifier_RequestErrorsDoNotLeakWebhookURL(t *testing.T) {
+	t.Setenv("TEST_MODE", "0")
+	w := &Worker{WebhookSecret: "test_secret"}
+	cve := &models.CVE{CVEID: "CVE-2024-TEST"}
+	// Non-standard port is refused by the dialer, producing a *url.Error that embeds the URL.
+	secretURL := "https://hooks.example.com:8443/services/T000/B000/SUPERSECRET"
+
+	_, slackErr := w.postJSON(secretURL, map[string]string{"text": "x"})
+	_, hookErr := w.sendGenericWebhook(secretURL, cve, "", "")
+	for _, msg := range []string{slackErr, hookErr} {
+		if msg == "" {
+			t.Fatal("expected an error message")
+		}
+		if strings.Contains(msg, "SUPERSECRET") || strings.Contains(msg, "/services/") {
+			t.Errorf("error message leaks the webhook URL: %q", msg)
+		}
+		if !strings.Contains(msg, "hooks.example.com") {
+			t.Errorf("error message should keep the host for debugging: %q", msg)
+		}
+	}
+}
+
+func TestDecryptWebhookURL_PlaintextFallback(t *testing.T) {
+	t.Setenv("SESSION_KEY", "0123456789abcdef0123456789abcdef")
+	plain := "https://hooks.slack.com/services/T/B/X"
+	enc, err := models.EncryptWebhook(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Plaintext fails DecryptWebhook (':' is not base64url), confirming the need for a fallback.
+	if _, err := models.DecryptWebhook(plain); err == nil {
+		t.Fatal("expected DecryptWebhook to reject a plaintext URL")
+	}
+	cases := map[string]string{enc: plain, plain: plain, "": "", "garbage!!": ""}
+	for in, want := range cases {
+		if got := decryptWebhookURL(in); got != want {
+			t.Errorf("decryptWebhookURL(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
