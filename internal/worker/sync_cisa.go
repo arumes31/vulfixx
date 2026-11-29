@@ -195,9 +195,18 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 			}
 		}
 	}
-	// On the first sync every entry is "new"; don't alert on the whole catalog.
+	// Only CVEs CISA listed in the last week count as newly added: rows inserted by
+	// an NVD backfill also flip from false, and the first sync would flip the whole
+	// catalog; neither should alert on old CVEs.
+	recentlyListed := make(map[string]bool)
+	cutoff := time.Now().AddDate(0, 0, -7)
+	for _, v := range kevResp.Vulnerabilities {
+		if added, err := time.Parse("2006-01-02", v.DateAdded); err == nil && added.After(cutoff) {
+			recentlyListed[v.CVEID] = true
+		}
+	}
 	var newlyAdded []models.CVE
-	if len(priorKEV) > 0 {
+	if len(priorKEV) > 0 && len(recentlyListed) > 0 {
 		rows, err := tx.Query(ctx, "SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT (cve_id = ANY($1))", priorKEV)
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to read newly added KEV entries", "error", err)
@@ -205,7 +214,7 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 		}
 		for rows.Next() {
 			var c models.CVE
-			if err := rows.Scan(&c.ID, &c.CVEID); err == nil {
+			if err := rows.Scan(&c.ID, &c.CVEID); err == nil && recentlyListed[c.CVEID] {
 				newlyAdded = append(newlyAdded, c)
 			}
 		}

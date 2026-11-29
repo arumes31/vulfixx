@@ -183,7 +183,7 @@ func TestWorkerSync_CISA(t *testing.T) {
 					VendorProject              string `json:"vendorProject"`
 					Product                    string `json:"product"`
 				}{
-					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: "2023-01-01", ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
+					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: time.Now().Format("2006-01-02"), ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
 				},
 			}
 			_ = json.NewEncoder(rw).Encode(resp)
