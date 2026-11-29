@@ -382,6 +382,7 @@ func mapNVDEntryToModel(entry NVDCVEEntry) (models.CVE, error) {
 func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.CVE, skipLLM bool) (bool, error) {
 	var vendor, product string
 	llmSuccess := false
+	var llmErr error
 
 	if !skipLLM {
 		llmCtx, cancel := context.WithTimeout(ctx, time.Duration(config.AppConfig.LLMTimeout)*time.Second)
@@ -398,7 +399,7 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 				model.AddAffectedProduct(p.Vendor, p.Product, p.Version, true)
 			}
 		} else if err != nil {
-			return false, err
+			llmErr = err // still fall through to the heuristic below
 		}
 	} else {
 		slog.Info("Worker: [NVD] Skipping LLM for CVE (heuristic mode active)", "cve_id", model.CVEID)
@@ -420,9 +421,30 @@ func (w *Worker) enrichCVEWithVendorProduct(ctx context.Context, model *models.C
 
 	model.Vendor = vendor
 	model.Product = product
+	// GetAffectedProducts prefers CPE data and drops the LLM products; add them back.
+	llmProducts := model.AffectedProducts
 	model.AffectedProducts = model.GetAffectedProducts()
+	for _, p := range llmProducts {
+		model.AddAffectedProduct(p.Vendor, p.Product, p.Version, p.Unconfirmed)
+	}
 
-	return llmSuccess, nil
+	return llmSuccess, llmErr
+}
+
+// mergeAffectedProductsSQL returns a SQL expression merging incoming affected
+// products into stored ones: an incoming entry replaces the stored entry for the
+// same vendor+product, stored entries for other products (OSV, advisories, LLM)
+// are kept. Non-array values count as empty.
+func mergeAffectedProductsSQL(incoming, stored string) string {
+	arr := func(x string) string {
+		return fmt.Sprintf("(CASE WHEN jsonb_typeof(%[1]s) = 'array' THEN %[1]s ELSE '[]'::jsonb END)", x)
+	}
+	return fmt.Sprintf(`COALESCE((SELECT jsonb_agg(merged.e) FROM (
+		SELECT n AS e FROM jsonb_array_elements(%[1]s) n
+		UNION ALL
+		SELECT o FROM jsonb_array_elements(%[2]s) o
+		WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%[1]s) n2 WHERE n2->>'vendor' = o->>'vendor' AND n2->>'product' = o->>'product')
+	) merged), '[]'::jsonb)`, arr(incoming), arr(stored))
 }
 func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []models.CVE) ([]models.CVE, error) {
 	if len(modelsToUpsert) == 0 {
@@ -437,6 +459,8 @@ func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []mod
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	batch := &pgx.Batch{}
+	// vendor/product/affected_products are not overwritten with less data: an empty
+	// value keeps the stored one, and affected products are merged.
 	query := `
 	INSERT INTO cves (cve_id, description, cvss_score, vector_string, cwe_id, "references", reference_tags, configurations, published_date, updated_date, vendor, product, affected_products, exploit_available)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
@@ -449,9 +473,9 @@ func (w *Worker) executeCVEBatchUpsert(ctx context.Context, modelsToUpsert []mod
 	reference_tags = EXCLUDED.reference_tags,
 	configurations = EXCLUDED.configurations,
 	updated_date = EXCLUDED.updated_date,
-	vendor = EXCLUDED.vendor,
-	product = EXCLUDED.product,
-	affected_products = EXCLUDED.affected_products,
+	vendor = COALESCE(NULLIF(EXCLUDED.vendor, ''), cves.vendor),
+	product = COALESCE(NULLIF(EXCLUDED.product, ''), cves.product),
+	affected_products = ` + mergeAffectedProductsSQL("EXCLUDED.affected_products", "cves.affected_products") + `,
 	exploit_available = EXCLUDED.exploit_available,
 	updated_at = CURRENT_TIMESTAMP
 	RETURNING id
@@ -557,9 +581,12 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 				_ = w.Redis.Del(ctx, "public_dashboard_default_v2", "vulfixx:dashboard_stats").Err()
 			}
 
-			select {
-			case w.enrichmentQueue <- savedModel.ID:
-			default:
+			// Only queue LLM enrichment when this sync could not determine the vendor/product.
+			if savedModel.Vendor == "" || savedModel.Product == "" {
+				select {
+				case w.enrichmentQueue <- savedModel.ID:
+				default:
+				}
 			}
 
 			if !isBackfill {

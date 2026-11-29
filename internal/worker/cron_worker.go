@@ -233,7 +233,9 @@ func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, t
 		}
 
 		if vendor != "" || product != "" || len(affected) > 0 {
-			_, err := w.Pool.Exec(ctx, "UPDATE cves SET vendor = $1, product = $2, affected_products = $3, updated_at = NOW() WHERE id = $4", vendor, product, affected, c.ID)
+			// Never blank out stored values or drop stored (e.g. OSV) affected products.
+			_, err := w.Pool.Exec(ctx, "UPDATE cves SET vendor = COALESCE(NULLIF($1, ''), vendor), product = COALESCE(NULLIF($2, ''), product), affected_products = "+
+				mergeAffectedProductsSQL("$3::jsonb", "cves.affected_products")+", updated_at = NOW() WHERE id = $4", vendor, product, affected, c.ID)
 			if err == nil {
 				count++
 			}
