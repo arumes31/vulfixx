@@ -163,9 +163,9 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 	}
 
 	rows, err := w.Pool.Query(ctx, `
-		SELECT s.id, s.user_id, s.keyword, s.min_severity, s.webhook_url, s.slack_webhook_url, s.teams_webhook_url, 
+		SELECT s.id, s.user_id, s.keyword, s.min_severity, COALESCE(s.webhook_url, ''), COALESCE(s.slack_webhook_url, ''), COALESCE(s.teams_webhook_url, ''),
 		       s.enable_email, s.enable_webhook, s.enable_slack, s.enable_teams, s.enable_browser_push,
-		       s.filter_logic, s.aggregation_mode, u.email
+		       COALESCE(s.filter_logic, ''), COALESCE(s.aggregation_mode, ''), u.email
 		FROM user_subscriptions s
 		JOIN users u ON s.user_id = u.id
 		WHERE u.is_email_verified = TRUE

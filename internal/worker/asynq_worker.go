@@ -97,12 +97,14 @@ func (w *Worker) StartAsynqServer(ctx context.Context, opts ...asynq.RedisConnOp
 	mux.HandleFunc("task:cve_alert", w.handleCVEAlertTask)
 	mux.HandleFunc("task:email_verification", w.handleEmailVerificationTask)
 	mux.HandleFunc("task:email_change", w.handleEmailChangeTask)
+	mux.HandleFunc(flushAlertBufferTask, w.handleFlushAlertBufferTask)
 
 	slog.Info("Worker: Starting Asynq server...")
 	if err := srv.Start(mux); err != nil {
 		slog.Error("Worker: Asynq server failed to start", "error", err)
 		return
 	}
+	w.scheduleExistingBuffers(ctx)
 
 	<-ctx.Done()
 	slog.Info("Worker: Shutting down Asynq server...")

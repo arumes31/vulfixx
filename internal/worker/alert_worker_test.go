@@ -355,7 +355,12 @@ func TestWorkerAlert_ProcessUserBuffer(t *testing.T) {
 
 		rdb.RPush(context.Background(), key, data1, data2)
 
-		w.processUserBuffer(context.Background(), userID)
+		if err := w.processUserBuffer(context.Background(), userID); err != nil {
+			t.Fatalf("processUserBuffer: %v", err)
+		}
+		if n := w.Mailer.(*EmailSenderMock).Count; n != 1 {
+			t.Errorf("digest emails sent = %d, want 1", n)
+		}
 
 		llen, _ := rdb.LLen(context.Background(), key).Result()
 		if llen != 0 {
