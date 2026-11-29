@@ -59,10 +59,11 @@ func validateWebhookURL(raw string) (string, string) {
 	return normalized, ""
 }
 
-// validateSubscriptionWebhooks validates every non-empty webhook URL in place.
+// validateSubscriptionWebhooks validates every non-empty webhook URL in place;
+// nil means "not sent" and is skipped.
 func validateSubscriptionWebhooks(webhookURL, slackURL, teamsURL *string) string {
 	for _, u := range []*string{webhookURL, slackURL, teamsURL} {
-		if *u == "" {
+		if u == nil || *u == "" {
 			continue
 		}
 		normalized, msg := validateWebhookURL(*u)
@@ -70,6 +71,19 @@ func validateSubscriptionWebhooks(webhookURL, slackURL, teamsURL *string) string
 			return msg
 		}
 		*u = normalized
+	}
+	return ""
+}
+
+// missingWebhookURL returns the error for a channel that is enabled without a URL.
+func missingWebhookURL(webhookOn, hasWebhook, slackOn, hasSlack, teamsOn, hasTeams bool) string {
+	switch {
+	case webhookOn && !hasWebhook:
+		return "A webhook URL is required"
+	case slackOn && !hasSlack:
+		return "A Slack webhook URL is required"
+	case teamsOn && !hasTeams:
+		return "A Teams webhook URL is required"
 	}
 	return ""
 }
@@ -178,8 +192,8 @@ func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if jsonData.EnableWebhook && jsonData.WebhookURL == "" {
-			a.SendResponse(w, r, false, "", "", "A webhook URL is required")
+		if msg := missingWebhookURL(jsonData.EnableWebhook, jsonData.WebhookURL != "", jsonData.EnableSlack, jsonData.SlackWebhookURL != "", jsonData.EnableTeams, jsonData.TeamsWebhookURL != ""); msg != "" {
+			a.SendResponse(w, r, false, "", "", msg)
 			return
 		}
 		if msg := validateSubscriptionWebhooks(&jsonData.WebhookURL, &jsonData.SlackWebhookURL, &jsonData.TeamsWebhookURL); msg != "" {
@@ -201,7 +215,13 @@ func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Encrypt Slack/Teams webhook URLs at rest; the worker decrypts them on read.
+		// Encrypt webhook URLs at rest; the worker decrypts them on read.
+		encWebhookURL, err := models.EncryptWebhook(jsonData.WebhookURL)
+		if err != nil {
+			log.Printf("Error encrypting webhook URL: %v", err)
+			a.SendResponse(w, r, false, "", "", "Internal server error")
+			return
+		}
 		encSlackURL, err := models.EncryptWebhook(jsonData.SlackWebhookURL)
 		if err != nil {
 			log.Printf("Error encrypting Slack webhook URL: %v", err)
@@ -251,7 +271,7 @@ func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO user_subscriptions (user_id, keyword, min_severity, webhook_url, slack_webhook_url, teams_webhook_url,
 			    enable_email, enable_webhook, enable_slack, enable_teams, enable_browser_push, aggregation_mode, filter_logic)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		`, userID, jsonData.Keyword, jsonData.MinSeverity, jsonData.WebhookURL,
+		`, userID, jsonData.Keyword, jsonData.MinSeverity, encWebhookURL,
 			encSlackURL, encTeamsURL,
 			jsonData.EnableEmail, jsonData.EnableWebhook,
 			jsonData.EnableSlack, jsonData.EnableTeams, jsonData.EnableBrowserPush,
@@ -309,20 +329,21 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// URLs and the filter are pointers: absent (nil) keeps the stored value.
 	var jsonData struct {
 		ID                int     `json:"id"`
 		Keyword           string  `json:"keyword"`
 		MinSeverity       float64 `json:"min_severity"`
-		WebhookURL        string  `json:"webhook_url"`
-		SlackWebhookURL   string  `json:"slack_webhook_url"`
-		TeamsWebhookURL   string  `json:"teams_webhook_url"`
+		WebhookURL        *string `json:"webhook_url"`
+		SlackWebhookURL   *string `json:"slack_webhook_url"`
+		TeamsWebhookURL   *string `json:"teams_webhook_url"`
 		EnableEmail       bool    `json:"enable_email"`
 		EnableWebhook     bool    `json:"enable_webhook"`
 		EnableSlack       bool    `json:"enable_slack"`
 		EnableTeams       bool    `json:"enable_teams"`
 		EnableBrowserPush bool    `json:"enable_browser_push"`
 		AggregationMode   string  `json:"aggregation_mode"`
-		FilterLogic       string  `json:"filter_logic"`
+		FilterLogic       *string `json:"filter_logic"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&jsonData); err != nil {
@@ -354,20 +375,27 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := worker.ValidateComplexFilter(jsonData.FilterLogic); err != nil {
-		a.SendResponse(w, r, false, "", "", "Invalid filter logic: "+err.Error())
-		return
+	var filterLogic any
+	if jsonData.FilterLogic != nil {
+		if err := worker.ValidateComplexFilter(*jsonData.FilterLogic); err != nil {
+			a.SendResponse(w, r, false, "", "", "Invalid filter logic: "+err.Error())
+			return
+		}
+		filterLogic = *jsonData.FilterLogic
 	}
 
 	// Same URL checks as the create path (scheme, resolvable public host, length).
-	if msg := validateSubscriptionWebhooks(&jsonData.WebhookURL, &jsonData.SlackWebhookURL, &jsonData.TeamsWebhookURL); msg != "" {
+	if msg := validateSubscriptionWebhooks(jsonData.WebhookURL, jsonData.SlackWebhookURL, jsonData.TeamsWebhookURL); msg != "" {
 		a.SendResponse(w, r, false, "", "", msg)
 		return
 	}
 
-	// Verify ownership
+	// Verify ownership and see which URLs are already stored.
 	var ownerID int
-	err := a.Pool.QueryRow(r.Context(), "SELECT user_id FROM user_subscriptions WHERE id = $1", jsonData.ID).Scan(&ownerID)
+	var hasWebhook, hasSlack, hasTeams bool
+	err := a.Pool.QueryRow(r.Context(), `
+		SELECT user_id, COALESCE(webhook_url, '') <> '', COALESCE(slack_webhook_url, '') <> '', COALESCE(teams_webhook_url, '') <> ''
+		FROM user_subscriptions WHERE id = $1`, jsonData.ID).Scan(&ownerID, &hasWebhook, &hasSlack, &hasTeams)
 	if err != nil {
 		a.SendResponse(w, r, false, "", "", "Subscription not found")
 		return
@@ -377,31 +405,39 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Encrypt Slack/Teams webhook URLs at rest; the worker decrypts them on read.
-	encSlackURL, err := models.EncryptWebhook(jsonData.SlackWebhookURL)
-	if err != nil {
-		log.Printf("Error encrypting Slack webhook URL: %v", err)
-		a.SendResponse(w, r, false, "", "", "Internal server error")
+	hasURL := func(sent *string, stored bool) bool { return (sent == nil && stored) || (sent != nil && *sent != "") }
+	if msg := missingWebhookURL(jsonData.EnableWebhook, hasURL(jsonData.WebhookURL, hasWebhook),
+		jsonData.EnableSlack, hasURL(jsonData.SlackWebhookURL, hasSlack),
+		jsonData.EnableTeams, hasURL(jsonData.TeamsWebhookURL, hasTeams)); msg != "" {
+		a.SendResponse(w, r, false, "", "", msg)
 		return
 	}
-	encTeamsURL, err := models.EncryptWebhook(jsonData.TeamsWebhookURL)
-	if err != nil {
-		log.Printf("Error encrypting Teams webhook URL: %v", err)
-		a.SendResponse(w, r, false, "", "", "Internal server error")
-		return
+
+	// Encrypt webhook URLs at rest; the worker decrypts them on read. A URL that
+	// was not sent stays NULL so COALESCE keeps the stored one.
+	var enc [3]any
+	for i, u := range []*string{jsonData.WebhookURL, jsonData.SlackWebhookURL, jsonData.TeamsWebhookURL} {
+		if u == nil {
+			continue
+		}
+		if enc[i], err = models.EncryptWebhook(*u); err != nil {
+			log.Printf("Error encrypting webhook URL: %v", err)
+			a.SendResponse(w, r, false, "", "", "Internal server error")
+			return
+		}
 	}
 
 	_, err = a.Pool.Exec(r.Context(), `
 		UPDATE user_subscriptions
-		SET keyword = $1, min_severity = $2, webhook_url = $3, slack_webhook_url = $4, teams_webhook_url = $5,
+		SET keyword = $1, min_severity = $2, webhook_url = COALESCE($3, webhook_url),
+		    slack_webhook_url = COALESCE($4, slack_webhook_url), teams_webhook_url = COALESCE($5, teams_webhook_url),
 		    enable_email = $6, enable_webhook = $7, enable_slack = $8, enable_teams = $9,
-		    enable_browser_push = $10, aggregation_mode = $11, filter_logic = $12
+		    enable_browser_push = $10, aggregation_mode = $11, filter_logic = COALESCE($12, filter_logic)
 		WHERE id = $13 AND user_id = $14
-	`, jsonData.Keyword, jsonData.MinSeverity, jsonData.WebhookURL,
-		encSlackURL, encTeamsURL,
+	`, jsonData.Keyword, jsonData.MinSeverity, enc[0], enc[1], enc[2],
 		jsonData.EnableEmail, jsonData.EnableWebhook,
 		jsonData.EnableSlack, jsonData.EnableTeams, jsonData.EnableBrowserPush,
-		jsonData.AggregationMode, jsonData.FilterLogic, jsonData.ID, userID)
+		jsonData.AggregationMode, filterLogic, jsonData.ID, userID)
 	if err != nil {
 		log.Printf("Error updating subscription: %v", err)
 		a.SendResponse(w, r, false, "", "", "Error updating subscription")

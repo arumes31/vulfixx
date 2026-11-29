@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/url"
@@ -285,6 +286,19 @@ func (a *App) GetTemplateFuncs() template.FuncMap {
 				return tv.IsZero()
 			}
 			return true
+		},
+		// subJSON is the edit modal's data. It is marshaled (not concatenated in
+		// the template) so any keyword stays valid JSON, and it only says whether
+		// webhook URLs exist: the URLs themselves are secrets.
+		"subJSON": func(s models.UserSubscription) string {
+			b, _ := json.Marshal(map[string]any{
+				"id": s.ID, "keyword": s.Keyword, "min_severity": s.MinSeverity,
+				"enable_email": s.EnableEmail, "enable_webhook": s.EnableWebhook, "enable_slack": s.EnableSlack,
+				"enable_teams": s.EnableTeams, "enable_browser_push": s.EnableBrowserPush,
+				"aggregation_mode": s.AggregationMode, "filter_logic": s.FilterLogic,
+				"has_webhook": s.WebhookURL != "", "has_slack": s.SlackWebhookURL != "", "has_teams": s.TeamsWebhookURL != "",
+			})
+			return string(b)
 		},
 		"toFloat": func(v interface{}) float64 {
 			switch n := v.(type) {

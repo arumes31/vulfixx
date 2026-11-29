@@ -138,7 +138,7 @@
                             <div class="flex items-center gap-1">
                                 <button type="button" aria-label="Edit monitor" title="Edit monitor"
                                     class="edit-sub-btn w-8 h-8 rounded-full flex items-center justify-center text-primary/50 hover:bg-primary/10 hover:text-primary transition-all"
-                                    data-sub='{"id":{{.ID}},"keyword":"{{.Keyword}}","min_severity":{{.MinSeverity}},"enable_email":{{.EnableEmail}},"enable_webhook":{{.EnableWebhook}},"enable_slack":{{.EnableSlack}},"enable_teams":{{.EnableTeams}},"enable_browser_push":{{.EnableBrowserPush}},"aggregation_mode":"{{.AggregationMode}}"}'>
+                                    data-sub="{{subJSON .}}">
                                     <span class="material-symbols-outlined text-xl" aria-hidden="true">edit</span>
                                 </button>
                                 <form action="/subscriptions/delete" method="POST" class="inline delete-sub-form">
@@ -279,6 +279,13 @@
                     ${makeToggle('enable_teams', 'group_work', 'Teams', subData.enable_teams, 'purple-500')}
                     ${makeToggle('enable_browser_push', 'notifications_active', 'Browser Push', subData.enable_browser_push, 'orange-500')}
                 </div>
+                ${makeURLField('webhook_url', 'Webhook URL', subData.has_webhook)}
+                ${makeURLField('slack_webhook_url', 'Slack Webhook URL', subData.has_slack)}
+                ${makeURLField('teams_webhook_url', 'Teams Webhook URL', subData.has_teams)}
+                <div class="space-y-2">
+                    <label for="edit_filter_logic" class="text-[10px] font-black tracking-widest uppercase text-gray-500 block">Advanced Filter (optional)</label>
+                    <input id="edit_filter_logic" type="text" name="filter_logic" class="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-all">
+                </div>
                 <div class="space-y-2">
                     <label for="edit_aggregation_mode" class="text-[10px] font-black tracking-widest uppercase text-gray-500 block">Alert Frequency</label>
                     <select id="edit_aggregation_mode" name="aggregation_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-all appearance-none cursor-pointer">
@@ -291,6 +298,7 @@
         `;
         // Set user-controlled values via the DOM API instead of interpolating them into HTML.
         content.querySelector('#edit_keyword').value = subData.keyword || '';
+        content.querySelector('#edit_filter_logic').value = subData.filter_logic || '';
 
         vulfixx.modal('Edit Monitor', content, [
             {
@@ -304,6 +312,10 @@
                     const form = document.getElementById('edit-sub-form');
                     const jsonData = collectFormData(form);
                     jsonData.id = subData.id;
+                    // A blank URL field means "keep the saved URL": leave it out.
+                    ['webhook_url', 'slack_webhook_url', 'teams_webhook_url'].forEach(k => {
+                        if (!jsonData[k]) delete jsonData[k];
+                    });
                     try {
                         const response = await fetch('/subscriptions/update', {
                             method: 'POST',
@@ -328,6 +340,16 @@
                 }
             }
         ]);
+    }
+
+    function makeURLField(name, label, saved) {
+        const placeholder = saved ? '(saved) leave blank to keep' : 'https://...';
+        return `
+            <div class="space-y-2">
+                <label for="edit_${name}" class="text-[10px] font-black tracking-widest uppercase text-gray-500 block">${label}</label>
+                <input id="edit_${name}" type="url" name="${name}" placeholder="${placeholder}" class="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-all">
+            </div>
+        `;
     }
 
     function makeToggle(name, icon, label, checked, color) {
