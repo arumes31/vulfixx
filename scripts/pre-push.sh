@@ -19,6 +19,11 @@ fi
 if command -v go >/dev/null 2>&1; then
     echo "--> Running fast unit tests (go test -short ./...)..."
     go test -short ./...
+else
+    # Not fatal: on machines where Go only runs in Docker this script is a git hook.
+    echo "WARNING: go not found, unit tests were NOT run" >&2
+    echo "==> Pre-push checks incomplete (no Go toolchain)."
+    exit 0
 fi
 
 echo "==> Pre-push checks passed successfully!"

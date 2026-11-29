@@ -111,6 +111,7 @@ func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 	redisClient := redis.NewClient(&redis.Options{
 		Addr: mr.Addr(),
 	})
+	t.Cleanup(func() { _ = redisClient.Close() })
 
 	app := NewApp(mock, redisClient, sessions.NewCookieStore([]byte("test-secret")), &MockMailer{})
 	app.TemplateMu.Lock()
