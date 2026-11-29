@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -22,7 +23,7 @@ var (
 	sharedTemplatesOnce sync.Once
 	sharedMiniRedis     *miniredis.Miniredis
 	sharedMiniRedisOnce sync.Once
-	sharedMiniRedisMu   sync.Mutex
+	nextRedisDB         atomic.Int32
 )
 
 func getSharedTemplates(a *App) map[string]*template.Template {
@@ -64,7 +65,10 @@ func getSharedTemplates(a *App) map[string]*template.Template {
 	return res
 }
 
-func getSharedMiniRedis(t *testing.T) *miniredis.Miniredis {
+// getSharedMiniRedis returns the package-wide miniredis plus a logical DB reserved
+// for this test, so apps with overlapping lifetimes (e.g. parent test and subtest)
+// never see or flush each other's keys.
+func getSharedMiniRedis(t *testing.T) (*miniredis.Miniredis, int) {
 	t.Helper()
 	sharedMiniRedisOnce.Do(func() {
 		var err error
@@ -73,12 +77,10 @@ func getSharedMiniRedis(t *testing.T) *miniredis.Miniredis {
 			panic(fmt.Sprintf("failed to start shared miniredis: %v", err))
 		}
 	})
-	t.Cleanup(func() {
-		sharedMiniRedisMu.Lock()
-		sharedMiniRedis.FlushAll()
-		sharedMiniRedisMu.Unlock()
-	})
-	return sharedMiniRedis
+	// shortcut: DBs are reused after 16 setups, fine unless 16 apps are alive at once.
+	db := int(nextRedisDB.Add(1) % 16)
+	t.Cleanup(func() { sharedMiniRedis.DB(db).FlushDB() })
+	return sharedMiniRedis, db
 }
 
 type MockMailer struct {
@@ -106,10 +108,11 @@ func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 		t.Fatalf("could not find templates directory")
 	}
 
-	mr := getSharedMiniRedis(t)
+	mr, db := getSharedMiniRedis(t)
 
 	redisClient := redis.NewClient(&redis.Options{
 		Addr: mr.Addr(),
+		DB:   db,
 	})
 	t.Cleanup(func() { _ = redisClient.Close() })
 
