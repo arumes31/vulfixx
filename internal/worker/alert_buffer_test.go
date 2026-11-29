@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
@@ -78,15 +79,32 @@ func TestScheduleExistingBuffers_RecoversLeftoverEntries(t *testing.T) {
 	inspector := asynq.NewInspector(opt)
 	defer inspector.Close()
 
-	rdb.RPush(context.Background(), "alert_buffer:5", `{"cve":{"cve_id":"CVE-1"}}`)
+	// User 5: old format (embedded sub, timer lost on restart). User 6: current format.
+	rdb.RPush(context.Background(), "alert_buffer:5", `{"cve":{"cve_id":"CVE-1"},"sub":{"id":3}}`)
+	rdb.RPush(context.Background(), "alert_buffer:6", `{"cve":{"cve_id":"CVE-2"},"sub_id":4}`)
 	(&Worker{Redis: rdb, AsynqClient: client}).scheduleExistingBuffers(context.Background())
 
 	tasks, err := inspector.ListScheduledTasks("default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tasks) != 1 || string(tasks[0].Payload) != `{"user_id":5}` {
-		t.Fatalf("scheduled tasks = %+v, want one flush for user 5", tasks)
+	if len(tasks) != 2 {
+		t.Fatalf("scheduled tasks = %+v, want one flush per user", tasks)
+	}
+	for _, task := range tasks {
+		in := time.Until(task.NextProcessAt)
+		switch string(task.Payload) {
+		case `{"user_id":5}`:
+			if in > 2*time.Minute {
+				t.Errorf("old-format buffer flush in %v, want within a minute", in)
+			}
+		case `{"user_id":6}`:
+			if want := time.Now().Truncate(24 * time.Hour).Add(24 * time.Hour); !task.NextProcessAt.Equal(want) {
+				t.Errorf("current-format buffer flush at %v, want only the daily backstop at %v", task.NextProcessAt, want)
+			}
+		default:
+			t.Errorf("unexpected task payload %s", task.Payload)
+		}
 	}
 }
 

@@ -155,8 +155,10 @@ func (w *Worker) handleFlushAlertBufferTask(ctx context.Context, t *asynq.Task) 
 }
 
 // scheduleExistingBuffers schedules a flush for every buffer already in Redis, so
-// entries left by a previous process (including the old in-memory timer) are
-// delivered after a restart or deploy.
+// entries left by a previous process are delivered after a restart or deploy.
+// Old-format buffers (written by the in-memory timer, which a restart lost) are
+// flushed within a minute; current ones already have a persisted flush task and
+// only get a daily backstop, so a deploy does not send pending digests early.
 // shortcut: SCAN only covers one node on Redis Cluster; extend if cluster mode is used for buffers.
 func (w *Worker) scheduleExistingBuffers(ctx context.Context) {
 	if w.Redis == nil || w.AsynqClient == nil {
@@ -168,7 +170,11 @@ func (w *Worker) scheduleExistingBuffers(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if err := w.scheduleBufferFlush(ctx, uid, "recover", bufferTimeHigh); err != nil {
+		window := 24 * time.Hour
+		if head, _ := w.Redis.LIndex(ctx, iter.Val(), 0).Result(); strings.Contains(head, `"sub":{`) {
+			window = bufferTimeHigh
+		}
+		if err := w.scheduleBufferFlush(ctx, uid, "recover", window); err != nil {
 			slog.Error("Worker: failed to schedule flush for existing alert buffer", "user_id", uid, "error", err)
 		}
 	}
