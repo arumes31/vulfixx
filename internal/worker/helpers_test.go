@@ -9,7 +9,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hibiken/asynq"
 )
+
+// newTestAsynqClient returns an asynq client on the given (mini)redis address, closed with the test.
+func newTestAsynqClient(t *testing.T, addr string) *asynq.Client {
+	t.Helper()
+	c := asynq.NewClient(asynq.RedisClientOpt{Addr: addr})
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
 
 type EmailSenderMock struct {
 	Count       int

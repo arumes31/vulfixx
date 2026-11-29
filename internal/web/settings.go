@@ -12,9 +12,10 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/pquerna/otp/totp"
-	"github.com/redis/go-redis/v9"
 	"rsc.io/qr"
 )
+
+var errNoAsynqClient = errors.New("asynq client not configured")
 
 func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 	userID, ok := a.GetActiveUserID(r)
@@ -334,7 +335,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Push email change notification payloads to redis queue atomically as a single work item
+	// Enqueue both email change notifications as a single task
 	combinedPayload, _ := json.Marshal(map[string]string{
 		"old_email": email,
 		"old_token": oldToken,
@@ -347,14 +348,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		task := asynq.NewTask("task:email_change", combinedPayload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		if a.Redis == nil {
-			enqueueErr = errors.New("redis client is nil")
-		} else {
-			_, enqueueErr = a.Redis.TxPipelined(r.Context(), func(pipe redis.Pipeliner) error {
-				pipe.LPush(r.Context(), "email_change_queue", combinedPayload)
-				return nil
-			})
-		}
+		enqueueErr = errNoAsynqClient
 	}
 
 	if enqueueErr != nil {

@@ -84,12 +84,12 @@ func (w *Worker) bufferAlert(ctx context.Context, userID int, cve *models.CVE, s
 }
 
 // scheduleBufferFlush makes sure a flush of the user's buffer runs at the end of
-// the current window. With asynq the flush is a persisted task, so a restart does
+// the current window. The flush is a persisted asynq task, so a restart does
 // not lose it. The task id includes the window end: alerts in the same window
 // share one task, and a running or archived task never blocks the next window.
 func (w *Worker) scheduleBufferFlush(ctx context.Context, userID int, mode string, window time.Duration) error {
 	if w.AsynqClient == nil {
-		return w.scheduleBufferFlushLegacy(ctx, userID, window)
+		return errors.New("no asynq client to schedule alert buffer flush")
 	}
 	at := time.Now().Truncate(window).Add(window)
 	payload, err := json.Marshal(map[string]int{"user_id": userID})
@@ -102,46 +102,6 @@ func (w *Worker) scheduleBufferFlush(ctx context.Context, userID int, mode strin
 		return nil // already scheduled for this window
 	}
 	return err
-}
-
-// scheduleBufferFlushLegacy is the in-process fallback used without an asynq
-// client (tests, legacy Redis-queue mode); a restart loses the pending flush.
-func (w *Worker) scheduleBufferFlushLegacy(ctx context.Context, userID int, bufferTime time.Duration) error {
-	processingKey := fmt.Sprintf("alert_processing:%d", userID)
-	// Lock TTL = buffer time + processing buffer
-	set, err := w.Redis.SetNX(ctx, processingKey, "true", bufferTime+10*time.Minute).Result()
-	if err != nil || !set {
-		return err
-	}
-	/* #nosec G118 */
-	go func(bTime time.Duration, pKey string, uid int) {
-		bgCtx := context.Background()
-		defer func() {
-			cleanupCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
-			defer cancel()
-			w.Redis.Del(cleanupCtx, pKey)
-		}()
-
-		// Initial wait
-		time.Sleep(bTime)
-
-		for {
-			if err := w.processUserBuffer(bgCtx, uid); err != nil {
-				log.Printf("Error flushing alert buffer for user %d: %v", uid, err)
-				break
-			}
-
-			// Re-check buffer length
-			bufferKey := fmt.Sprintf("alert_buffer:%d", uid)
-			llen, err := w.Redis.LLen(bgCtx, bufferKey).Result()
-			if err != nil || llen == 0 {
-				break
-			}
-			// Small backoff before reprocessing
-			time.Sleep(1 * time.Second)
-		}
-	}(bufferTime, processingKey, userID)
-	return nil
 }
 
 func (w *Worker) handleFlushAlertBufferTask(ctx context.Context, t *asynq.Task) error {

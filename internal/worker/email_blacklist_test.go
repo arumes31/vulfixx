@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/hibiken/asynq"
 )
 
 func TestIsEmailDomainBlacklisted(t *testing.T) {
@@ -58,42 +56,21 @@ func TestIsEmailDomainBlacklisted_CustomEnv(t *testing.T) {
 	}
 }
 
-func TestEmailWorker_BlacklistBlocking(t *testing.T) {
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatalf("miniredis.Run failed: %v", err)
-	}
-	defer mr.Close()
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer func() { _ = rdb.Close() }()
-
+func TestEmailTaskHandlers_BlacklistBlocking(t *testing.T) {
 	mockMailer := &EmailSenderMockBlacklist{}
-	w := &Worker{
-		Redis:  rdb,
-		Mailer: mockMailer,
-	}
+	w := &Worker{Mailer: mockMailer}
 
-	// 1. Verification email verification blocked
 	payload1, err := json.Marshal(map[string]string{"email": "spam@mailinator.com", "token": "tok123"})
 	if err != nil {
 		t.Fatalf("failed to marshal payload1: %v", err)
 	}
-	if err := rdb.LPush(context.Background(), "email_verification_queue", payload1).Err(); err != nil {
-		t.Fatalf("failed to push payload1 to redis: %v", err)
+	if err := w.handleEmailVerificationTask(context.Background(), asynq.NewTask("task:email_verification", payload1)); err != nil {
+		t.Errorf("blocked verification email should not be retried, got %v", err)
 	}
-
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel1()
-	w.processEmailVerification(ctx1)
-
 	if mockMailer.Count > 0 {
 		t.Errorf("expected no verification emails to be sent, but sent %d", mockMailer.Count)
 	}
 
-	// Reset mailer count
-	mockMailer.Count = 0
-
-	// 2. Email change email blocked
 	payload2, err := json.Marshal(map[string]string{
 		"old_email": "spam@mailinator.com",
 		"old_token": "tok_old",
@@ -103,14 +80,9 @@ func TestEmailWorker_BlacklistBlocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to marshal payload2: %v", err)
 	}
-	if err := rdb.LPush(context.Background(), "email_change_queue", payload2).Err(); err != nil {
-		t.Fatalf("failed to push payload2 to redis: %v", err)
+	if err := w.handleEmailChangeTask(context.Background(), asynq.NewTask("task:email_change", payload2)); err != nil {
+		t.Errorf("blocked email change should not be retried, got %v", err)
 	}
-
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel2()
-	w.processEmailChange(ctx2)
-
 	if mockMailer.Count > 0 {
 		t.Errorf("expected no email change notification emails to be sent, but sent %d", mockMailer.Count)
 	}

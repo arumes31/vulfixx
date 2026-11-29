@@ -173,10 +173,11 @@ func TestNVDIncremental_WindowAndCursor(t *testing.T) {
 		mock.ExpectCommit()
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs(wantEnd).WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
-		// Alerts need a queue; with neither asynq nor Redis the legacy LPush would panic, so give it miniredis.
+		// Alerts are enqueued through asynq, so give it a client on miniredis.
 		mr, _ := miniredis.Run()
 		defer mr.Close()
 		w.Redis = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		w.AsynqClient = newTestAsynqClient(t, mr.Addr())
 
 		w.runFullSync(context.Background(), false, 0)
 		if err := mock.ExpectationsWereMet(); err != nil {

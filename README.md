@@ -203,10 +203,10 @@ The application follows a modular architecture designed to prevent monolithic fi
 - **`admin_handlers.go`**: Administrative user management.
 
 ### Worker Layer (`internal/worker`)
-- **`alert_worker.go`**: CVE queue processing and multi-variable filtering.
-- **`alert_buffer.go`**: Redis-backed digest creation and delivery delay logic.
+- **`alert_worker.go`**: Subscription matching and multi-variable filtering for CVE alerts.
+- **`alert_buffer.go`**: Redis-backed digest buffers flushed by scheduled asynq tasks.
 - **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
-- **`email_worker.go`**: SMTP delivery and verification email queue.
+- **`email_worker.go`**: Verification and email-change message rendering and SMTP delivery.
 - **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
 - **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
 - **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).

@@ -48,59 +48,6 @@ func TestWorker_matchCVE(t *testing.T) {
 	}
 }
 
-func TestWorker_processAlerts_Coverage(t *testing.T) {
-	mock, err := pgxmock.NewPool()
-	if err != nil {
-		t.Fatalf("failed to create mock pool: %v", err)
-	}
-	defer mock.Close()
-	mock.MatchExpectationsInOrder(false)
-
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatalf("failed to start miniredis: %v", err)
-	}
-	defer mr.Close()
-
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-
-	w := NewWorker(mock, rdb, &EmailSenderMock{}, http.DefaultClient)
-
-	cve := models.CVE{CVEID: "CVE-TEST"}
-	data, _ := json.Marshal(cve)
-
-	// We expect evaluateSubscriptions to be called for the valid item, which does a query
-	expectCVEReload(mock, &cve)
-	mock.ExpectQuery("SELECT user_id FROM alert_history WHERE cve_id =").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
-	mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "keyword", "min_severity", "webhook_url", "enable_email", "enable_webhook", "filter_logic", "email"}))
-	mock.ExpectQuery("SELECT ak.keyword, a.user_id").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"keyword", "user_id", "email", "name"}))
-
-	// Invalid JSON item first
-	rdb.LPush(context.Background(), "cve_alerts_queue", "{invalid")
-	// Valid item
-	rdb.LPush(context.Background(), "cve_alerts_queue", data)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		for {
-			llen, _ := rdb.LLen(context.Background(), "cve_alerts_queue").Result()
-			if llen == 0 {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-	}()
-
-	w.processAlerts(ctx)
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unmet expectations: %v", err)
-	}
-}
-
 func TestWorkerAlert_EvaluateSubscriptions(t *testing.T) {
 	mock, err := db.SetupTestDB()
 	if err != nil {

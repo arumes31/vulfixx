@@ -582,6 +582,10 @@ func TestWorker_Start_Lifecycle(t *testing.T) {
 	// MockHTTPClient (DoFunc unset) fails every request immediately, keeping
 	// this lifecycle test hermetic — no real network calls from sync tasks.
 	w := NewWorker(mock, rdb, &EmailSenderMock{}, &MockHTTPClient{})
+	// Start always runs the asynq server, which reads its Redis address from REDIS_URL.
+	t.Setenv("REDIS_URL", mr.Addr())
+	w.AsynqClient = asynq.NewClient(asynq.RedisClientOpt{Addr: mr.Addr()})
+	defer func() { _ = w.AsynqClient.Close() }()
 
 	// Inject mocks for timers/tickers to isolate time checks
 	tickerChan := make(chan time.Time)

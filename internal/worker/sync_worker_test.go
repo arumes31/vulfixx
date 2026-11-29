@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
 )
@@ -229,6 +230,11 @@ func TestWorkerSync_CISA(t *testing.T) {
 		}
 		defer mr.Close()
 		w.Redis = db.RedisClient
+		asynqOpt := asynq.RedisClientOpt{Addr: mr.Addr()}
+		w.AsynqClient = asynq.NewClient(asynqOpt)
+		defer func() { _ = w.AsynqClient.Close(); w.AsynqClient = nil }()
+		inspector := asynq.NewInspector(asynqOpt)
+		defer func() { _ = inspector.Close() }()
 		expectKEVUpdates([]string{"CVE-2020-0001"})
 		mock.ExpectQuery("SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT").WithArgs([]string{"CVE-2020-0001"}).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id"}).AddRow(5, "CVE-2023-1111"))
@@ -240,8 +246,8 @@ func TestWorkerSync_CISA(t *testing.T) {
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
 		}
-		if n, _ := db.RedisClient.LLen(context.Background(), "cve_alerts_queue").Result(); n != 1 {
-			t.Errorf("alert jobs enqueued = %d, want 1", n)
+		if tasks, _ := inspector.ListPendingTasks("default"); len(tasks) != 1 {
+			t.Errorf("alert jobs enqueued = %d, want 1", len(tasks))
 		}
 	})
 

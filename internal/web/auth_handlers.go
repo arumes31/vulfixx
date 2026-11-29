@@ -376,7 +376,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 
 	if enqueueErr != nil {
@@ -457,7 +457,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 
 	if enqueueErr != nil {
@@ -555,7 +555,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 	if enqueueErr != nil {
 		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)

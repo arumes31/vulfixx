@@ -14,6 +14,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gorilla/sessions"
+	"github.com/hibiken/asynq"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -115,8 +116,11 @@ func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 		DB:   db,
 	})
 	t.Cleanup(func() { _ = redisClient.Close() })
+	asynqClient := asynq.NewClient(asynq.RedisClientOpt{Addr: mr.Addr(), DB: db})
+	t.Cleanup(func() { _ = asynqClient.Close() })
 
 	app := NewApp(mock, redisClient, sessions.NewCookieStore([]byte("test-secret")), &MockMailer{})
+	app.AsynqClient = asynqClient
 	app.TemplateMu.Lock()
 	app.TemplateMap = getSharedTemplates(app)
 	app.TemplateMu.Unlock()

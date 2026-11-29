@@ -31,7 +31,7 @@ func TestWorker_FloodProtection(t *testing.T) {
 	}
 	defer mock.Close()
 
-	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient}
+	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient, AsynqClient: newTestAsynqClient(t, mr.Addr())}
 	ctx := context.Background()
 	userID := 1
 	cve := &models.CVE{ID: 1, CVEID: "CVE-2024-0001", CVSSScore: 7.0}
@@ -65,7 +65,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	mock, _ := pgxmock.NewPool()
 	defer mock.Close()
 
-	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient}
+	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient, AsynqClient: newTestAsynqClient(t, mr.Addr())}
 	ctx := context.Background()
 
 	cve := &models.CVE{CVEID: "CVE-MEDIUM", CVSSScore: 5.0}

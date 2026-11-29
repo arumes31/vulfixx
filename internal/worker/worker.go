@@ -119,15 +119,7 @@ func (w *Worker) Start(ctx context.Context) {
 	runTask(w.startHealthCheckPeriodically)
 
 	// Notification & Alert Processing
-	if w.AsynqClient != nil {
-		runTask(func(ctx context.Context) { w.StartAsynqServer(ctx) })
-	} else {
-		// Fallback to legacy Redis queues for backwards compatibility / local tests
-		runTask(w.processAlerts)
-		runTask(w.processEmailVerification)
-		runTask(w.processEmailChange)
-		runTask(w.startEmailRetryPoller)
-	}
+	runTask(func(ctx context.Context) { w.StartAsynqServer(ctx) })
 
 	runTask(w.startIntelligenceEnrichmentTask)
 
@@ -153,27 +145,15 @@ func (w *Worker) enqueueAlertsForCVE(ctx context.Context, cve models.CVE) error 
 		return fmt.Errorf("failed to marshal alert for %s: %w", cve.CVEID, err)
 	}
 
-	if w.AsynqClient != nil {
-		// Bounded retries: failed deliveries are retried, but not asynq's default 25 times.
-		task := asynq.NewTask("task:cve_alert", alertJob, asynq.MaxRetry(8))
-		_, err := w.AsynqClient.EnqueueContext(ctx, task)
-		if err != nil {
-			return fmt.Errorf("failed to enqueue asynq alert for %s: %w", cve.CVEID, err)
-		}
-		return nil
+	if w.AsynqClient == nil {
+		return fmt.Errorf("failed to enqueue alert for %s: no asynq client", cve.CVEID)
 	}
-
-	var lastErr error
-	for i := 0; i < 3; i++ {
-		if err := w.Redis.LPush(ctx, "cve_alerts_queue", alertJob).Err(); err != nil {
-			lastErr = err
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-		return nil
+	// Bounded retries: failed deliveries are retried, but not asynq's default 25 times.
+	task := asynq.NewTask("task:cve_alert", alertJob, asynq.MaxRetry(8))
+	if _, err := w.AsynqClient.EnqueueContext(ctx, task); err != nil {
+		return fmt.Errorf("failed to enqueue asynq alert for %s: %w", cve.CVEID, err)
 	}
-
-	return fmt.Errorf("failed to enqueue alert for %s after retries: %w", cve.CVEID, lastErr)
+	return nil
 }
 
 // acquireLock attempts to acquire a Redis-based distributed lock for a task.

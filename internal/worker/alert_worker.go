@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"cve-tracker/internal/models"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
-	"github.com/redis/go-redis/v9"
 )
 
 var regexCache sync.Map
@@ -93,29 +91,6 @@ func checkNested(re *syntax.Regexp, inQuantifier bool) bool {
 
 func isQuantifier(op syntax.Op) bool {
 	return op == syntax.OpStar || op == syntax.OpPlus || op == syntax.OpRepeat || op == syntax.OpQuest
-}
-
-func (w *Worker) processAlerts(ctx context.Context) {
-	for {
-		result, err := w.Redis.BRPop(ctx, 1*time.Second, "cve_alerts_queue").Result()
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if !errors.Is(err, redis.Nil) {
-				slog.Error("Error reading from alerts queue", "error", err)
-			}
-			continue
-		}
-		var cve models.CVE
-		if err := json.Unmarshal([]byte(result[1]), &cve); err != nil {
-			slog.Error("Error unmarshaling alert job", "error", err)
-			continue
-		}
-		if err := w.evaluateSubscriptions(ctx, &cve); err != nil {
-			slog.Error("Error evaluating subscriptions for CVE", "id", cve.ID, "error", err)
-		}
-	}
 }
 
 // evaluateSubscriptions matches a CVE against every subscription and asset and
