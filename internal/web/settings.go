@@ -296,7 +296,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newEmail := r.FormValue("new_email")
+	newEmail := auth.NormalizeEmail(r.FormValue("new_email"))
 	password := r.FormValue("password")
 
 	var email string

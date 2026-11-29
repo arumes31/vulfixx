@@ -314,7 +314,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Invalid form"})
 		return
 	}
-	email := r.FormValue("email")
+	email := auth.NormalizeEmail(r.FormValue("email"))
 	password := r.FormValue("password")
 	passwordConfirm := r.FormValue("password_confirm")
 	captchaAnswer := r.FormValue("captcha")
@@ -343,13 +343,15 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	delete(session.Values, "captcha_answer")
 	_ = session.Save(r, w)
 
+	const registeredMsg = "Registration successful. Please check your email to verify your account."
 	token, err := auth.Register(r.Context(), email, password)
 	if err != nil {
 		if errors.Is(err, auth.ErrConflict) {
-			a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Email address is already registered"})
+			// Same response as a new account, so the form cannot enumerate emails.
+			a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": registeredMsg})
 			return
 		}
-		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Registration failed"})
+		http.Error(w, "Registration failed", http.StatusInternalServerError)
 		return
 	}
 
@@ -390,7 +392,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	// #nosec G706 -- sanitized via sanitizeForLog and redactEmail
 	log.Printf("Verification queued for %q", sanitizeForLog(security.MaskEmail(email)))
 
-	a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "Registration successful. Please check your email to verify your account."})
+	a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": registeredMsg})
 }
 
 func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +418,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	email := r.FormValue("email")
+	email := auth.NormalizeEmail(r.FormValue("email"))
 
 	if !a.consumeCaptcha(w, r, r.FormValue("captcha")) {
 		a.RenderTemplate(w, r, "resend_verification.html", map[string]interface{}{"Error": "Invalid captcha answer", "Email": email})
@@ -478,7 +480,7 @@ func resendIPKey(clientIP string) string {
 }
 
 func resendEmailKey(email string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
+	sum := sha256.Sum256([]byte(auth.NormalizeEmail(email)))
 	return "resend_email_limit:" + hex.EncodeToString(sum[:])
 }
 
@@ -508,7 +510,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	email := strings.TrimSpace(r.FormValue("email"))
+	email := auth.NormalizeEmail(r.FormValue("email"))
 	const genericMsg = "If this email is registered and unverified, a new verification link has been sent."
 
 	// Per-IP rate limit (shared budget with the captcha resend page): 5 / hour.
