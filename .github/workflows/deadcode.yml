@@ -41,9 +41,19 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: 'go.mod'
+          cache: true
+
+      - name: Cache deadcode tool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin/deadcode
+          key: ${{ runner.os }}-deadcode-v0.49.0-${{ hashFiles('go.sum') }}
 
       - name: Install deadcode tool
-        run: go install golang.org/x/tools/cmd/deadcode@v0.49.0
+        run: |
+          if [ ! -f "$(go env GOPATH)/bin/deadcode" ]; then
+            go install golang.org/x/tools/cmd/deadcode@v0.49.0
+          fi
 
       - name: Run deadcode scan
         run: |
