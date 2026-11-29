@@ -6,8 +6,47 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pashagolub/pgxmock/v5"
 )
+
+// Emails are stored lowercased and looked up case-insensitively, so legacy
+// mixed-case rows keep working and "User@x" cannot register next to "user@x".
+func TestEmailCaseInsensitive(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	ctx := context.Background()
+
+	mock.ExpectExec("INSERT INTO users").
+		WithArgs("user@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	if _, err := Register(ctx, " User@Example.COM ", "password123"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	hash, _ := HashPassword("password123")
+	mock.ExpectQuery(`FROM users WHERE lower\(email\) = \$1`).
+		WithArgs("user@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
+			AddRow(1, "User@Example.com", hash, true, false, "", false))
+	if _, err := Login(ctx, "USER@example.com", "password123"); err != nil {
+		t.Fatalf("login with different case: %v", err)
+	}
+
+	mock.ExpectExec("INSERT INTO users").
+		WithArgs("admin@example.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	if err := InitAdmin(ctx, "Admin@Example.com", "adminpass", "secret"); err != nil {
+		t.Fatalf("init admin: %v", err)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
 
 func TestAuthMock(t *testing.T) {
 	mock, err := db.SetupTestDB()
@@ -153,11 +192,22 @@ func TestAuthErrors(t *testing.T) {
 		defer mock.Close()
 		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnError(errors.New("db fail"))
 		_, err := Register(ctx, "fail@example.com", "password123")
-		if err == nil || !errors.Is(err, ErrConflict) {
-			t.Errorf("expected ErrConflict on register db fail, got %v", err)
+		// Only a duplicate email is a conflict; anything else is a real failure.
+		if err == nil || errors.Is(err, ErrConflict) {
+			t.Errorf("expected a non-conflict error on register db fail, got %v", err)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
+		}
+	})
+
+	t.Run("RegisterDuplicate", func(t *testing.T) {
+		mock, _ := db.SetupTestDB()
+		defer mock.Close()
+		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+			WillReturnError(&pgconn.PgError{Code: "23505"})
+		if _, err := Register(ctx, "dup@example.com", "password123"); !errors.Is(err, ErrConflict) {
+			t.Errorf("expected ErrConflict on unique violation, got %v", err)
 		}
 	})
 

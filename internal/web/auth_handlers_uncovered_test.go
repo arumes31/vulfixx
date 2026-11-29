@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,8 @@ import (
 
 	"cve-tracker/internal/db"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -46,10 +49,19 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 			wantBody:   "Method not allowed",
 		},
 		{
+			name:   "Missing Captcha",
+			method: http.MethodPost,
+			formValues: map[string]string{
+				"email": "test@example.com",
+			},
+			wantBody: "Invalid captcha answer",
+		},
+		{
 			name:   "Invalid Email",
 			method: http.MethodPost,
 			formValues: map[string]string{
-				"email": "invalid",
+				"email":   "invalid",
+				"captcha": "10",
 			},
 			wantBody: "If this email is registered and unverified, a new verification link has been sent.",
 		},
@@ -88,6 +100,13 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 			}
 
 			req.RemoteAddr = "127.0.0.1:1234"
+			session, _ := app.SessionStore.Get(req, "vulfixx-session")
+			session.Values["captcha_answer"] = 10
+			cookieRR := httptest.NewRecorder()
+			_ = session.Save(req, cookieRR)
+			for _, c := range cookieRR.Result().Cookies() {
+				req.AddCookie(c)
+			}
 
 			rr := httptest.NewRecorder()
 			app.ResendVerificationInlineHandler(rr, req)
@@ -96,6 +115,50 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 				if !strings.Contains(rr.Body.String(), tt.wantBody) {
 					t.Errorf("expected body to contain %q, got %q", tt.wantBody, rr.Body.String())
 				}
+			}
+		})
+	}
+}
+
+// A taken email must get the same response as a new account (no enumeration),
+// while a genuine database failure must not pretend to succeed.
+func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
+	cases := []struct {
+		name     string
+		dbErr    error
+		wantCode int
+		wantBody string
+	}{
+		{"duplicate", &pgconn.PgError{Code: "23505"}, http.StatusOK, "Registration successful"},
+		{"db failure", errors.New("connection reset"), http.StatusInternalServerError, "Registration failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, err := db.SetupTestDB()
+			if err != nil {
+				t.Fatalf("failed to setup mock db: %v", err)
+			}
+			defer mock.Close()
+			oldPool := db.Pool
+			db.Pool = mock
+			defer func() { db.Pool = oldPool }()
+			app := setupTestApp(t, mock)
+
+			mock.ExpectExec("INSERT INTO users").
+				WithArgs("taken@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+				WillReturnError(tc.dbErr)
+
+			form := url.Values{"email": {"Taken@Example.com"}, "password": {"password123"}, "password_confirm": {"password123"}, "captcha": {"10"}}
+			req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.RemoteAddr = "198.51.100.7:1234"
+			session, _ := app.SessionStore.Get(req, "vulfixx-session")
+			session.Values["captcha_answer"] = 10
+
+			rr := httptest.NewRecorder()
+			app.RegisterHandler(rr, req)
+			if rr.Code != tc.wantCode || !strings.Contains(rr.Body.String(), tc.wantBody) {
+				t.Errorf("got %d %q, want %d containing %q", rr.Code, rr.Body.String(), tc.wantCode, tc.wantBody)
 			}
 		})
 	}
