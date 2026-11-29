@@ -624,7 +624,7 @@ func TestKeywordMatching_SplitsCommaSeparatedKeywords(t *testing.T) {
 
 	mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token").WithArgs("tok").
 		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
-	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*` + split).
+	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*`+split).
 		WithArgs(1, 0.0, "").
 		WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "published_date"}))
 	app.RSSFeedHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/feed?token=tok", nil))

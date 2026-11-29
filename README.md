@@ -81,10 +81,11 @@ flowchart LR
 - **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [LLM Intelligence](#-llm-intelligence-optional)).
 
 ### Prioritization and alerting
-- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and `regex:` terms, combined with `&&` and `||`.
+- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and case-insensitive `regex:` terms, combined with `&&` and `||`. Filters see the stored EPSS and KEV values, and a CVE newly added to CISA KEV triggers a fresh alert.
+- **Keywords** can list several products separated by commas; alerts, dashboard, CSV export and RSS all match each one.
 - **Asset-linked monitoring** that maps CVEs to your infrastructure via keywords, with P0–P3 priorities.
 - **Alert routing** to different channels by severity or risk profile.
-- **Smart batching**: a Redis-backed buffer groups related threats into one digest; weekly summary emails.
+- **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every channel the monitor has enabled, and kept across restarts.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
 - **Webhooks** with SSRF/DNS protection, and token-authenticated personal **RSS feeds**.
 - **Tiered quotas** for subscriptions and assets per user and team.
