@@ -8,7 +8,7 @@ import (
 )
 
 func (a *App) AlertHistoryHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return

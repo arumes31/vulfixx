@@ -22,7 +22,7 @@ func csvSafe(v string) string {
 }
 
 func (a *App) ExportCVEsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return

@@ -90,7 +90,7 @@ func TestSetSessionUser(t *testing.T) {
 	req := httptest.NewRequest("GET", "/", nil)
 	setSessionUser(t, app, req, 123, true)
 
-	userID, ok := app.GetUserID(req)
+	userID, ok := app.GetActiveUserID(req)
 	if !ok || userID != 123 {
 		t.Errorf("expected user_id 123, got %d (ok: %v)", userID, ok)
 	}

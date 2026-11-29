@@ -17,7 +17,7 @@ import (
 )
 
 func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -38,7 +38,7 @@ func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -95,7 +95,7 @@ func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) VerifyTOTPHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -182,7 +182,7 @@ func (a *App) VerifyTOTPHandler(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {string} string "Bad Request"
 // @Router /settings/password [post]
 func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -286,7 +286,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -373,7 +373,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return

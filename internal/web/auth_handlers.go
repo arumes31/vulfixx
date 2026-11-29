@@ -683,7 +683,7 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) CompleteOnboardingHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return

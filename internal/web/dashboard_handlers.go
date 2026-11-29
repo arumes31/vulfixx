@@ -52,7 +52,7 @@ type dashboardMetrics struct {
 }
 
 func (a *App) DashboardHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -122,7 +122,7 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -207,7 +207,7 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -273,7 +273,7 @@ func (a *App) BulkUpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -462,7 +462,7 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	// Attached after the cache save on purpose: the page cache serialises a typed
 	// struct with no rail fields, so anything added before the save is dropped. Rails
 	// carry their own Redis cache, so doing this per-render is cheap.
-	_, loggedIn := a.GetUserID(r)
+	_, loggedIn := a.GetActiveUserID(r)
 	a.attachRailData(r.Context(), renderData, loggedIn)
 
 	a.RenderTemplate(w, r, "public_dashboard.html", renderData)
@@ -598,7 +598,7 @@ func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fetch user assets if logged in for automatic matching
 	var userAssets []map[string]interface{}
-	if userID, ok := a.GetUserID(r); ok {
+	if userID, ok := a.GetActiveUserID(r); ok {
 		rows, err := a.Pool.Query(r.Context(), `
 			SELECT a.name, COALESCE(array_agg(ak.keyword) FILTER (WHERE ak.keyword IS NOT NULL), '{}')
 			FROM assets a
@@ -1352,7 +1352,7 @@ func (a *App) tryServePublicDashboardFromCache(w http.ResponseWriter, r *http.Re
 				// renderData is rebuilt from scratch above. Rails have their own Redis
 				// cache and must be attached per-render here, or every cache hit — which
 				// is nearly every request on the default landing page — ships without them.
-				_, loggedIn := a.GetUserID(r)
+				_, loggedIn := a.GetActiveUserID(r)
 				a.attachRailData(r.Context(), renderData, loggedIn)
 				a.RenderTemplate(w, r, "public_dashboard.html", renderData)
 				return true

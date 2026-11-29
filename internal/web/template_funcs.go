@@ -118,9 +118,6 @@ func exploitationSummary(cisaKEV, cisaRansomware, exploitAvailable bool, greynoi
 
 func (a *App) GetTemplateFuncs() template.FuncMap {
 	return template.FuncMap{
-		"formatDate": func(t time.Time) string {
-			return t.Format("Jan 02, 2006")
-		},
 		"map": func(values ...interface{}) map[string]interface{} {
 			if len(values)%2 != 0 {
 				return nil
@@ -143,7 +140,6 @@ func (a *App) GetTemplateFuncs() template.FuncMap {
 			return int(float64(count) / float64(total) * 100)
 		},
 		"add":      func(a, b int) int { return a + b },
-		"subtract": func(a, b int) int { return a - b },
 		"multiply": func(a, b float64) float64 { return a * b },
 		"round":    func(f float64) int { return int(f + 0.5) },
 		"min": func(a, b float64) float64 {

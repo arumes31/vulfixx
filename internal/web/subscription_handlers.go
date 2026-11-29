@@ -97,7 +97,7 @@ func missingWebhookURL(webhookOn, hasWebhook, slackOn, hasSlack, teamsOn, hasTea
 }
 
 func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -306,7 +306,7 @@ func (a *App) DeleteSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		a.SendResponse(w, r, false, "", "", "Method not allowed")
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -331,7 +331,7 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		a.SendResponse(w, r, false, "", "", "Method not allowed")
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
