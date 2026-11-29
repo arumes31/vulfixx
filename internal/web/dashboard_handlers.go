@@ -131,9 +131,8 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 	activeTeamID, _ := a.GetActiveTeamID(r)
 
 	var req struct {
-		CVEID   int    `json:"cve_id"`
-		Status  string `json:"status"`
-		Version int    `json:"version"`
+		CVEID  int    `json:"cve_id"`
+		Status string `json:"status"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*10)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -152,19 +151,6 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 		err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember)
 		if err != nil || !isMember {
 			a.SendResponse(w, r, false, "", "", "Forbidden: You are not a member of this team")
-			return
-		}
-	}
-
-	if req.Version > 0 {
-		res, err := a.Pool.Exec(r.Context(), "UPDATE cves SET version = version + 1 WHERE id = $1 AND version = $2", req.CVEID, req.Version)
-		if err != nil {
-			log.Printf("Optimistic Lock Exec Error: %v", err)
-			a.SendResponse(w, r, false, "", "", "Internal server error")
-			return
-		}
-		if res.RowsAffected() == 0 {
-			a.SendResponse(w, r, false, "", "", "Conflict: CVE has been modified by another analyst")
 			return
 		}
 	}
@@ -230,9 +216,8 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 	activeTeamID, _ := a.GetActiveTeamID(r)
 
 	var req struct {
-		CVEID   int    `json:"cve_id"`
-		Notes   string `json:"notes"`
-		Version int    `json:"version"`
+		CVEID int    `json:"cve_id"`
+		Notes string `json:"notes"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*100)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -250,19 +235,6 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 		err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember)
 		if err != nil || !isMember {
 			a.SendResponse(w, r, false, "", "", "Forbidden: You are not a member of this team")
-			return
-		}
-	}
-
-	if req.Version > 0 {
-		res, err := a.Pool.Exec(r.Context(), "UPDATE cves SET version = version + 1 WHERE id = $1 AND version = $2", req.CVEID, req.Version)
-		if err != nil {
-			log.Printf("Optimistic Lock Exec Error: %v", err)
-			a.SendResponse(w, r, false, "", "", "Internal server error")
-			return
-		}
-		if res.RowsAffected() == 0 {
-			a.SendResponse(w, r, false, "", "", "Conflict: CVE has been modified by another analyst")
 			return
 		}
 	}
