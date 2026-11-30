@@ -102,6 +102,7 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 			req.RemoteAddr = "127.0.0.1:1234"
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["captcha_answer"] = 10
+			session.Values["captcha_id"], _ = newCaptchaID()
 			cookieRR := httptest.NewRecorder()
 			_ = session.Save(req, cookieRR)
 			for _, c := range cookieRR.Result().Cookies() {
@@ -154,6 +155,7 @@ func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
 			req.RemoteAddr = "198.51.100.7:1234"
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["captcha_answer"] = 10
+			session.Values["captcha_id"], _ = newCaptchaID()
 
 			rr := httptest.NewRecorder()
 			app.RegisterHandler(rr, req)
@@ -161,5 +163,33 @@ func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
 				t.Errorf("got %d %q, want %d containing %q", rr.Code, rr.Body.String(), tc.wantCode, tc.wantBody)
 			}
 		})
+	}
+}
+
+// With a client-side session store the old cookie still carries the captcha
+// after it was used; replaying it must be rejected server-side.
+func TestConsumeCaptcha_RejectsReplayedCookie(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	capRR := httptest.NewRecorder()
+	app.CaptchaHandler(capRR, httptest.NewRequest(http.MethodGet, "/captcha", nil))
+	cookies := capRR.Result().Cookies()
+	consume := func() bool {
+		req := httptest.NewRequest(http.MethodPost, "/resend", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		return app.consumeCaptcha(httptest.NewRecorder(), req, "10")
+	}
+	if !consume() {
+		t.Fatal("first use of a valid captcha was rejected")
+	}
+	if consume() {
+		t.Fatal("replayed captcha cookie was accepted")
 	}
 }

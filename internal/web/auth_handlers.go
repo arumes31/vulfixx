@@ -331,17 +331,10 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, _ := a.SessionStore.Get(r, "vulfixx-session")
-	expected, _ := getSessionInt(session.Values["captcha_answer"])
-	actual, _ := strconv.Atoi(captchaAnswer)
-
-	if expected == 0 || actual != expected {
+	if !a.consumeCaptcha(w, r, captchaAnswer) {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Invalid captcha answer"})
 		return
 	}
-	// Clear captcha after use
-	delete(session.Values, "captcha_answer")
-	_ = session.Save(r, w)
 
 	const registeredMsg = "Registration successful. Please check your email to verify your account."
 	token, err := auth.Register(r.Context(), email, password)
@@ -484,15 +477,44 @@ func resendEmailKey(email string) string {
 	return "resend_email_limit:" + hex.EncodeToString(sum[:])
 }
 
+// captchaTTL is how long a captcha can be answered; its used-marker lives as long.
+const captchaTTL = 10 * time.Minute
+
+// newCaptchaID returns "<unix issue time>.<random>" so the issue time travels with the id.
+func newCaptchaID() (string, error) {
+	tok, err := auth.GenerateToken()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d.%s", time.Now().Unix(), tok), nil
+}
+
 // consumeCaptcha checks the submitted answer against the session and always
-// clears it, so each captcha image is good for exactly one attempt.
+// clears it, so each captcha image is good for exactly one attempt. The session
+// may be a client-side cookie that can be replayed, so the captcha id is also
+// burned in Redis; without Redis the check fails closed.
 func (a *App) consumeCaptcha(w http.ResponseWriter, r *http.Request, answer string) bool {
 	session, _ := a.SessionStore.Get(r, "vulfixx-session")
 	expected, _ := getSessionInt(session.Values["captcha_answer"])
+	id, _ := session.Values["captcha_id"].(string)
 	actual, _ := strconv.Atoi(answer)
 	delete(session.Values, "captcha_answer")
+	delete(session.Values, "captcha_id")
 	_ = session.Save(r, w)
-	return expected != 0 && actual == expected
+	if expected == 0 || actual != expected || a.Redis == nil {
+		return false
+	}
+	issued, _, ok := strings.Cut(id, ".")
+	issuedAt, err := strconv.ParseInt(issued, 10, 64)
+	if !ok || err != nil || time.Since(time.Unix(issuedAt, 0)) > captchaTTL {
+		return false
+	}
+	fresh, err := a.Redis.SetNX(r.Context(), "captcha_used:"+id, 1, captchaTTL).Result()
+	if err != nil {
+		log.Printf("Captcha: cannot record use, rejecting: %v", err)
+		return false
+	}
+	return fresh
 }
 
 // ResendVerificationInlineHandler handles AJAX "resend verification" requests
@@ -656,8 +678,14 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 
 	sum := v1 + v2
 
+	captchaID, err := newCaptchaID()
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
 	session, _ := a.SessionStore.Get(r, "vulfixx-session")
 	session.Values["captcha_answer"] = sum
+	session.Values["captcha_id"] = captchaID
 	_ = session.Save(r, w)
 
 	w.Header().Set("Content-Type", "image/svg+xml")
