@@ -425,7 +425,8 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	// The as-typed address lets an exact-case account win over a case duplicate.
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), r.FormValue("email"))
 	if err != nil {
 		// Log the real error internally but show generic success message to prevent enumeration
 		log.Printf("Error resending verification for %q: %v", security.MaskEmail(email), err) /* #nosec G706 */
@@ -558,7 +559,8 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	// The as-typed address lets an exact-case account win over a case duplicate.
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), r.FormValue("email"))
 	if err != nil {
 		// Already verified, unknown email, or still in backoff — generic response.
 		a.SendResponse(w, r, true, genericMsg, "", "")

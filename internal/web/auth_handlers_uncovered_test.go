@@ -193,3 +193,36 @@ func TestConsumeCaptcha_RejectsReplayedCookie(t *testing.T) {
 		t.Fatal("replayed captcha cookie was accepted")
 	}
 }
+
+// The resend lookup gets the as-typed address so an exact-case account wins
+// over a case duplicate; rate limits still key on the normalized address.
+func TestResendVerificationInline_PassesTypedEmail(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id, is_email_verified").WithArgs("mixed@example.com", "Mixed@Example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "is_email_verified", "verification_resend_count", "last_verification_resend_at", "email_verify_token"}).
+			AddRow(4, true, 0, nil, nil))
+	mock.ExpectRollback()
+
+	form := url.Values{"email": {"Mixed@Example.com"}, "captcha": {"10"}}
+	req := httptest.NewRequest(http.MethodPost, "/resend", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	session, _ := app.SessionStore.Get(req, "vulfixx-session")
+	session.Values["captcha_answer"] = 10
+	session.Values["captcha_id"], _ = newCaptchaID()
+
+	app.ResendVerificationInlineHandler(httptest.NewRecorder(), req)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
