@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -380,6 +381,7 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 		rdb.Set(ctx, floodKey, 0, 0)
 		cve := &models.CVE{ID: 2, CVEID: "CVE-TEST-2"}
 		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"id"}))
+		expectClaimStatus(mock, userID, cve.ID, "sent")
 
 		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
 		if got || err != nil {
@@ -387,6 +389,41 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 		}
 		if n := floodCount(); n != 0 {
 			t.Errorf("flood count = %d, want 0", n)
+		}
+	})
+
+	// A fresh pending claim may belong to a worker that died mid-delivery: return
+	// an error so the task retries and takes it over once it is stale.
+	t.Run("fresh_pending_claim_is_retried", func(t *testing.T) {
+		rdb.Set(ctx, floodKey, 0, 0)
+		cve := &models.CVE{ID: 7, CVEID: "CVE-TEST-7"}
+		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"id"}))
+		expectClaimStatus(mock, userID, cve.ID, "pending")
+
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err == nil {
+			t.Errorf("got (%v, %v), want (false, error)", got, err)
+		}
+		if n := floodCount(); n != 0 {
+			t.Errorf("flood count = %d, want 0", n)
+		}
+	})
+
+	// A stale pending claim is re-claimed by the INSERT (claimAlertSQL) and delivered.
+	t.Run("stale_pending_claim_is_delivered", func(t *testing.T) {
+		rdb.Set(ctx, floodKey, 0, 0)
+		cve := &models.CVE{ID: 8, CVEID: "CVE-TEST-8"}
+		sub := sub
+		sub.AggregationMode = "instant"
+		sub.EnableEmail = true
+		mock.ExpectQuery(regexp.QuoteMeta("WHERE alert_history.status = 'pending' AND alert_history.claimed_at < NOW() - INTERVAL '15 minutes'")).
+			WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(80))
+		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(userID, sub.ID, cve.ID, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		expectSent(mock, 80)
+
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if !got || err != nil {
+			t.Errorf("got (%v, %v), want (true, nil)", got, err)
 		}
 	})
 
@@ -466,6 +503,11 @@ func expectCVEReload(mock pgxmock.PgxCommonIface, cve *models.CVE) {
 // expectClaim expects a successful claim-first alert_history insert.
 func expectClaim(mock pgxmock.PgxCommonIface, userID, cveID, claimID int) {
 	mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cveID).WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(claimID))
+}
+
+// expectClaimStatus expects the status read after a claim conflict.
+func expectClaimStatus(mock pgxmock.PgxCommonIface, userID, cveID int, status string) {
+	mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, cveID).WillReturnRows(pgxmock.NewRows([]string{"status"}).AddRow(status))
 }
 
 // expectSent expects the claim to be marked sent after a delivery or buffering.
@@ -553,6 +595,7 @@ func TestEvaluateSubscriptions_ClaimFirst(t *testing.T) {
 		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnRows(pgxmock.NewRows([]string{"user_id"}))
 		mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(8.1, "Remote flaw").WillReturnRows(subRow(""))
 		mock.ExpectQuery("INSERT INTO alert_history").WithArgs(3, 42).WillReturnRows(pgxmock.NewRows([]string{"id"}))
+		expectClaimStatus(mock, 3, 42, "sent")
 		noAssets(mock)
 
 		if err := w.evaluateSubscriptions(ctx, payload); err != nil {

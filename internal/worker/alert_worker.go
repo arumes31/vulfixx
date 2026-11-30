@@ -114,7 +114,8 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 
 	notifiedUsers := make(map[int]bool)
 	// Pre-fetch all users who have already been notified about this CVE to avoid N+1 queries
-	historyRows, err := w.Pool.Query(ctx, "SELECT user_id FROM alert_history WHERE cve_id = $1 AND "+alertClaimHeld, cve.ID)
+	// Pending claims are left to notifyIfNewWithCache, which retries until they are sent or stale.
+	historyRows, err := w.Pool.Query(ctx, "SELECT user_id FROM alert_history WHERE cve_id = $1 AND status = 'sent'", cve.ID)
 	if err != nil {
 		return fmt.Errorf("fetch alert history for %s: %w", cve.CVEID, err)
 	}
@@ -444,10 +445,6 @@ func compareFloat(actual float64, op string, want float64) (bool, bool) {
 	}
 }
 
-// alertClaimHeld matches alert_history rows that count as notified: sent, or a
-// pending claim young enough that its worker may still be delivering it.
-const alertClaimHeld = "(status = 'sent' OR claimed_at >= NOW() - INTERVAL '15 minutes')"
-
 // claimAlertSQL claims an alert as 'pending'. A pending claim older than 15
 // minutes was left by a worker that died before delivering, so it is taken over.
 const claimAlertSQL = `INSERT INTO alert_history (user_id, cve_id, sent_at, status, claimed_at) VALUES ($1, $2, NOW(), 'pending', NOW())
@@ -483,10 +480,20 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 	err := w.Pool.QueryRow(ctx, claimAlertSQL, userID, cve.ID).Scan(&claimID)
 	if err != nil {
 		w.Redis.Decr(ctx, floodKey)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil // already claimed: alerted earlier or by a concurrent task
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("claim alert for user %d, %s: %w", userID, cve.CVEID, err)
 		}
-		return false, fmt.Errorf("claim alert for user %d, %s: %w", userID, cve.CVEID, err)
+		// Already claimed. A sent claim is done; a fresh pending one may belong to a
+		// worker that died mid-delivery, so return an error and let the retry take it
+		// over once it is stale.
+		var status string
+		if err := w.Pool.QueryRow(ctx, "SELECT status FROM alert_history WHERE user_id = $1 AND cve_id = $2", userID, cve.ID).Scan(&status); err != nil {
+			return false, fmt.Errorf("read alert claim for user %d, %s: %w", userID, cve.CVEID, err)
+		}
+		if status != "sent" {
+			return false, fmt.Errorf("alert for user %d, %s is claimed but not yet delivered", userID, cve.CVEID)
+		}
+		return false, nil
 	}
 
 	// OSINT data depends only on the CVE, not the recipient. This runs once per
