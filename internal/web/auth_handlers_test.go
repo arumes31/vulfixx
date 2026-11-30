@@ -109,7 +109,7 @@ func TestLoginHandler(t *testing.T) {
 		defer mock.Close()
 		app := setupTestApp(t, mock)
 
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com", "test@example.com").
 			WillReturnError(sql.ErrNoRows)
 
 		req := httptest.NewRequest("POST", "/login", strings.NewReader("email=test@example.com&password=wrong"))
@@ -136,7 +136,7 @@ func TestLoginHandler(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to hash password: %v", err)
 		}
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com", "test@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(1, "test@example.com", hash, true, false, "", false))
 		mock.ExpectExec("INSERT INTO user_activity_logs").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
@@ -166,7 +166,7 @@ func TestLoginHandler(t *testing.T) {
 			t.Fatalf("failed to hash password: %v", err)
 		}
 		// is_email_verified = false → login must be blocked.
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com", "test@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(1, "test@example.com", hash, false, false, "", false))
 		mock.ExpectExec("INSERT INTO user_activity_logs").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
@@ -276,7 +276,7 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 		}
 
 		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
-			WithArgs("user@example.com").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(1, "user@example.com", hashedPassword, true, true, "SECRET", false))
 

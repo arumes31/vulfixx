@@ -432,7 +432,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
 	if err != nil {
 		// Log the real error internally but show generic success message to prevent enumeration
 		log.Printf("Error resending verification for %q: %v", security.MaskEmail(email), err) /* #nosec G706 */
@@ -447,7 +447,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 	})
 	if err != nil {
 		log.Printf("Error marshaling verification payload: %v", err)
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
 	}
@@ -462,7 +462,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 
 	if enqueueErr != nil {
 		log.Printf("Error enqueueing verification payload: %v", enqueueErr)
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
 	}
@@ -536,7 +536,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
 	if err != nil {
 		// Already verified, unknown email, or still in backoff — generic response.
 		a.SendResponse(w, r, true, genericMsg, "", "")
@@ -545,7 +545,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 
 	payload, err := json.Marshal(map[string]string{"email": email, "token": token})
 	if err != nil {
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
 	}
@@ -558,7 +558,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		enqueueErr = errNoAsynqClient
 	}
 	if enqueueErr != nil {
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
 	}
@@ -795,4 +795,12 @@ func (a *App) ErrorReportHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sentry.CaptureMessage(fmt.Sprintf("Frontend Error: %s", msg))
+}
+
+// rollbackResend restores the previous verification token after a failed send;
+// a failure leaves the user waiting out the resend backoff, so it is logged.
+func (a *App) rollbackResend(r *http.Request, userID int, oldToken string, oldLastResend *time.Time) {
+	if err := auth.RollbackResend(r.Context(), userID, oldToken, oldLastResend); err != nil {
+		log.Printf("Error rolling back verification resend for user %d: %v", userID, err)
+	}
 }

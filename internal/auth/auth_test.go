@@ -29,7 +29,7 @@ func TestEmailCaseInsensitive(t *testing.T) {
 
 	hash, _ := HashPassword("password123")
 	mock.ExpectQuery(`FROM users WHERE lower\(email\) = \$1`).
-		WithArgs("user@example.com").
+		WithArgs("user@example.com", "USER@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 			AddRow(1, "User@Example.com", hash, true, false, "", false))
 	if _, err := Login(ctx, "USER@example.com", "password123"); err != nil {
@@ -85,7 +85,7 @@ func TestAuthMock(t *testing.T) {
 	rows := pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 		AddRow(1, "test@example.com", hashedPassword, true, false, "", false)
 	mock.ExpectQuery("SELECT id, email, password_hash").
-		WithArgs("test@example.com").
+		WithArgs("test@example.com", "test@example.com").
 		WillReturnRows(rows)
 
 	user, err := Login(ctx, "test@example.com", "password")
@@ -224,7 +224,7 @@ func TestAuthErrors(t *testing.T) {
 	t.Run("LoginUserNotFound", func(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
-		mock.ExpectQuery("SELECT id, email").WithArgs("none@example.com").WillReturnError(errors.New("not found"))
+		mock.ExpectQuery("SELECT id, email").WithArgs("none@example.com", "none@example.com").WillReturnError(errors.New("not found"))
 		_, err := Login(ctx, "none@example.com", "pass")
 		if err == nil || err.Error() != "invalid credentials" {
 			t.Errorf("expected invalid credentials error, got %v", err)
@@ -238,7 +238,7 @@ func TestAuthErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to hash password: %v", err)
 		}
-		mock.ExpectQuery("SELECT id, email").WithArgs("test@example.com").
+		mock.ExpectQuery("SELECT id, email").WithArgs("test@example.com", "test@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(1, "test@example.com", hashedPassword, true, false, "", false))
 		_, err = Login(ctx, "test@example.com", "wrong")
@@ -608,4 +608,29 @@ func TestExtraCoverage(t *testing.T) {
 			t.Errorf("expected init admin db fail, got %v", err)
 		}
 	})
+}
+
+// Two accounts that differ only by case (left by migration 00006): the lookup
+// must prefer the exact-case row instead of scanning an arbitrary one. The
+// ordering itself was checked against Postgres; here the query and args are pinned.
+func TestLogin_CaseDuplicateRowsPreferExactMatch(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	ctx := context.Background()
+	hash, _ := HashPassword("pw")
+	cols := []string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}
+
+	mock.ExpectQuery(`WHERE lower\(email\) = \$1 ORDER BY \(email = \$2\) DESC, id LIMIT 1`).
+		WithArgs("bob@example.com", "Bob@Example.com").
+		WillReturnRows(pgxmock.NewRows(cols).AddRow(2, "Bob@Example.com", hash, true, false, "", false))
+	user, err := Login(ctx, " Bob@Example.com ", "pw")
+	if err != nil || user.ID != 2 {
+		t.Fatalf("login = %+v, %v; want the exact-case account 2", user, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
 }

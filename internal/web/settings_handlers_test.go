@@ -437,7 +437,7 @@ func TestSettingsHandlers_Detailed(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
 		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
-			WithArgs("user@example.com").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -565,8 +565,8 @@ func TestChangeEmailHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).
 				AddRow("old@example.com", false))
 
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -626,8 +626,8 @@ func TestChangeEmailHandler(t *testing.T) {
 				AddRow("old@example.com", false))
 
 		// 2. auth.Login
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -691,8 +691,8 @@ func TestChangeEmailHandler(t *testing.T) {
 				AddRow("old@example.com", false))
 
 		// 2. auth.Login
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -767,7 +767,7 @@ func TestChangeEmailHandler(t *testing.T) {
 				AddRow("old@example.com", false))
 
 		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = ")).
-			WithArgs("old@example.com").
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 

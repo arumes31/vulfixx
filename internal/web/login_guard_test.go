@@ -83,7 +83,7 @@ func TestLogin_FailureIncrementsIPAndAccountCounters(t *testing.T) {
 	app := setupTestApp(t, mock)
 
 	mock.ExpectQuery("SELECT id, email, password_hash").
-		WithArgs("user@example.com").
+		WithArgs("user@example.com", "user@example.com").
 		WillReturnError(errors.New("no rows"))
 
 	rr := postLogin(app, url.Values{"email": {"user@example.com"}, "password": {"wrongpass"}}, nil)
@@ -262,7 +262,7 @@ func TestLogin_InFlightAttemptCountsAgainstLimit(t *testing.T) {
 	app.Redis.Set(ctx, ipKey, loginIPMaxFailures-1, time.Minute)
 
 	mock.ExpectQuery("SELECT id, email, password_hash").
-		WithArgs("user@example.com").
+		WithArgs("user@example.com", "user@example.com").
 		WillDelayFor(500 * time.Millisecond).
 		WillReturnError(errors.New("no rows"))
 
@@ -312,7 +312,7 @@ func TestLogin_SuccessRefundsIPAttempt(t *testing.T) {
 		t.Fatalf("hash: %v", err)
 	}
 	mock.ExpectQuery("SELECT id, email, password_hash").
-		WithArgs("user@example.com").
+		WithArgs("user@example.com", "user@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 			AddRow(1, "user@example.com", hash, false, false, "", false))
 	mock.ExpectExec("INSERT INTO user_activity_logs").WillReturnResult(pgxmock.NewResult("INSERT", 1))

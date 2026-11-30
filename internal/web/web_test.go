@@ -72,8 +72,8 @@ func TestWebEndpointsCoverage(t *testing.T) {
 
 	// User Login
 	hashedPassword, _ := auth.HashPassword("password123")
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1")).
-		WithArgs("web_test2@example.com").
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+		WithArgs("web_test2@example.com", "web_test2@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 			AddRow(1, "web_test2@example.com", hashedPassword, true, false, "", false))
 
