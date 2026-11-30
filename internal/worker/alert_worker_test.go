@@ -5,6 +5,7 @@ import (
 	"cve-tracker/internal/db"
 	"cve-tracker/internal/models"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -522,10 +523,14 @@ func TestEvaluateSubscriptions_ClaimFirst(t *testing.T) {
 		w := NewWorker(mock, rdb, &EmailSenderMock{}, http.DefaultClient)
 
 		expectCVEReload(mock, &inDB)
-		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnError(fmt.Errorf("db down"))
+		errDBDown := errors.New("db down")
+		mock.ExpectQuery("SELECT user_id FROM alert_history").WithArgs(42).WillReturnError(errDBDown)
 
-		if err := w.evaluateSubscriptions(ctx, payload); err == nil {
-			t.Fatal("expected error")
+		if err := w.evaluateSubscriptions(ctx, payload); !errors.Is(err, errDBDown) {
+			t.Fatalf("err = %v, want it to wrap %v", err, errDBDown)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
 		}
 	})
 

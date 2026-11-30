@@ -48,8 +48,13 @@ func TestWorker_FloodProtection(t *testing.T) {
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
 	rdb.Set(ctx, floodKey, 50, 0)
 
-	if ok, _ := w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil); ok {
-		t.Errorf("Alert should have been blocked by flood protection (count=51)")
+	// A different CVE, so only the flood limit (not the history claim) can stop it.
+	other := &models.CVE{ID: 2, CVEID: "CVE-2024-0002", CVSSScore: 7.0}
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, other, sub, "test@example.com", "", nil); ok || err != nil {
+		t.Errorf("notify = (%v, %v), want (false, nil) from flood protection", ok, err)
+	}
+	if n, _ := rdb.Get(ctx, floodKey).Int(); n != 51 {
+		t.Errorf("flood counter = %d, want 51", n)
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
