@@ -18,7 +18,7 @@ func (a *App) AlertHistoryHandler(w http.ResponseWriter, r *http.Request) {
 		SELECT ah.sent_at, c.cve_id, c.description, c.cvss_score
 		FROM alert_history ah
 		JOIN cves c ON ah.cve_id = c.id
-		WHERE ah.user_id = $1
+		WHERE ah.user_id = $1 AND ah.status = 'sent'
 		ORDER BY ah.sent_at DESC LIMIT 100
 	`
 	rows, err := a.Pool.Query(r.Context(), query, userID)

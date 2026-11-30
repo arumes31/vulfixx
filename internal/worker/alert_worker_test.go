@@ -88,6 +88,7 @@ func TestWorkerAlert_EvaluateSubscriptions(t *testing.T) {
 		expectClaim(mock, 1, 1, 10)
 		// Asset alerts carry the real user id into the delivery log (was 0).
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(1, 0, 1, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		expectSent(mock, 10)
 
 		if err := w.evaluateSubscriptions(ctx, cve); err != nil {
 			t.Fatalf("evaluateSubscriptions: %v", err)
@@ -421,6 +422,7 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 
 		expectClaim(mock, userID, cve.ID, 50)
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(userID, sub.ID, cve.ID, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		expectSent(mock, 50)
 
 		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
 		if !got || err != nil {
@@ -466,6 +468,11 @@ func expectClaim(mock pgxmock.PgxCommonIface, userID, cveID, claimID int) {
 	mock.ExpectQuery("INSERT INTO alert_history").WithArgs(userID, cveID).WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(claimID))
 }
 
+// expectSent expects the claim to be marked sent after a delivery or buffering.
+func expectSent(mock pgxmock.PgxCommonIface, claimID int) {
+	mock.ExpectExec("UPDATE alert_history SET status = .sent.").WithArgs(claimID).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+}
+
 // TestEvaluateSubscriptions_ClaimFirst covers findings fixed together: filters
 // see DB values (not the NVD payload), a history error is returned instead of
 // panicking, an existing claim suppresses a second send, and a failed delivery
@@ -504,6 +511,7 @@ func TestEvaluateSubscriptions_ClaimFirst(t *testing.T) {
 		mock.ExpectQuery("SELECT s.id, s.user_id").WithArgs(8.1, "Remote flaw").WillReturnRows(subRow("cisa = true"))
 		expectClaim(mock, 3, 42, 1)
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(3, 7, 42, "email", "success", "").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		expectSent(mock, 1)
 		noAssets(mock)
 
 		if err := w.evaluateSubscriptions(ctx, payload); err != nil {

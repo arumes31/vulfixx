@@ -38,6 +38,7 @@ func TestWorker_FloodProtection(t *testing.T) {
 	sub := models.UserSubscription{UserID: userID, AggregationMode: "hourly"}
 
 	expectClaim(mock, userID, cve.ID, 1)
+	expectSent(mock, 1)
 
 	// 1. First alert should pass
 	if ok, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil); !ok || err != nil {

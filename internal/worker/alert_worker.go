@@ -114,7 +114,7 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 
 	notifiedUsers := make(map[int]bool)
 	// Pre-fetch all users who have already been notified about this CVE to avoid N+1 queries
-	historyRows, err := w.Pool.Query(ctx, "SELECT user_id FROM alert_history WHERE cve_id = $1", cve.ID)
+	historyRows, err := w.Pool.Query(ctx, "SELECT user_id FROM alert_history WHERE cve_id = $1 AND "+alertClaimHeld, cve.ID)
 	if err != nil {
 		return fmt.Errorf("fetch alert history for %s: %w", cve.CVEID, err)
 	}
@@ -444,11 +444,23 @@ func compareFloat(actual float64, op string, want float64) (bool, bool) {
 	}
 }
 
+// alertClaimHeld matches alert_history rows that count as notified: sent, or a
+// pending claim young enough that its worker may still be delivering it.
+const alertClaimHeld = "(status = 'sent' OR claimed_at >= NOW() - INTERVAL '15 minutes')"
+
+// claimAlertSQL claims an alert as 'pending'. A pending claim older than 15
+// minutes was left by a worker that died before delivering, so it is taken over.
+const claimAlertSQL = `INSERT INTO alert_history (user_id, cve_id, sent_at, status, claimed_at) VALUES ($1, $2, NOW(), 'pending', NOW())
+	ON CONFLICT (user_id, cve_id) DO UPDATE SET claimed_at = NOW()
+	WHERE alert_history.status = 'pending' AND alert_history.claimed_at < NOW() - INTERVAL '15 minutes'
+	RETURNING id`
+
 // notifyIfNewWithCache alerts a user about a CVE unless they were already alerted.
 // It claims the alert_history row before sending (claim-first), so concurrent
-// evaluations and task retries never alert the same user twice, and releases the
-// claim again when every channel failed so a retry can deliver it. It reports
-// whether the alert was sent or buffered, and an error only for failures worth a retry.
+// evaluations and task retries never alert the same user twice, marks it 'sent'
+// once the alert was sent or buffered, and releases it when every channel failed
+// so a retry can deliver it. It reports whether the alert was sent or buffered,
+// and an error only for failures worth a retry.
 func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *models.CVE, sub models.UserSubscription, email, assetName string, notifiedCache map[int]bool) (bool, error) {
 	if notifiedCache[userID] {
 		return false, nil
@@ -468,7 +480,7 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 	}
 
 	var claimID int
-	err := w.Pool.QueryRow(ctx, "INSERT INTO alert_history (user_id, cve_id, sent_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING RETURNING id", userID, cve.ID).Scan(&claimID)
+	err := w.Pool.QueryRow(ctx, claimAlertSQL, userID, cve.ID).Scan(&claimID)
 	if err != nil {
 		w.Redis.Decr(ctx, floodKey)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -490,6 +502,10 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 			return false, fmt.Errorf("alert delivery failed for user %d, %s and its claim could not be released: %w", userID, cve.CVEID, delErr)
 		}
 		return false, fmt.Errorf("alert delivery failed for user %d, %s", userID, cve.CVEID)
+	}
+	// Delivered: a failure here only risks a duplicate once the pending claim expires.
+	if _, err := w.Pool.Exec(ctx, "UPDATE alert_history SET status = 'sent', sent_at = NOW() WHERE id = $1", claimID); err != nil {
+		slog.Error("Failed to mark alert claim as sent", "user_id", userID, "cve_id", cve.CVEID, "error", err)
 	}
 	return true, nil
 }

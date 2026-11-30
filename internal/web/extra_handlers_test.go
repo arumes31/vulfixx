@@ -25,7 +25,7 @@ func TestAlertHistoryHandler(t *testing.T) {
 	setSessionUser(t, app, req, 1, false)
 
 	// Main alert history query
-	mock.ExpectQuery("(?i)SELECT ah\\.sent_at, c\\.cve_id, c\\.description, c\\.cvss_score FROM alert_history ah JOIN cves c ON ah\\.cve_id = c\\.id WHERE ah\\.user_id = \\$1 ORDER BY ah\\.sent_at DESC LIMIT 100").
+	mock.ExpectQuery("(?i)SELECT ah\\.sent_at, c\\.cve_id, c\\.description, c\\.cvss_score FROM alert_history ah JOIN cves c ON ah\\.cve_id = c\\.id WHERE ah\\.user_id = \\$1 AND ah\\.status = 'sent' ORDER BY ah\\.sent_at DESC LIMIT 100").
 		WithArgs(1).
 		WillReturnRows(mock.NewRows([]string{"sent_at", "cve_id", "description", "cvss_score"}))
 
