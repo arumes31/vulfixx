@@ -205,7 +205,7 @@ The application follows a modular architecture designed to prevent monolithic fi
 
 ### Worker Layer (`internal/worker`)
 - **`alert_worker.go`**: Subscription matching and multi-variable filtering for CVE alerts.
-- **`alert_buffer.go`**: Redis-backed digest buffers flushed by scheduled asynq tasks.
+- **`alert_buffer.go`**: Redis-backed digest buffers per user and aggregation mode, flushed by scheduled asynq tasks. A flush moves its batch to an in-flight key until delivery outcomes are recorded, and only failed channel deliveries are retried.
 - **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
 - **`email_worker.go`**: Verification and email-change message rendering and SMTP delivery.
 - **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.

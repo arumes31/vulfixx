@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"cve-tracker/internal/models"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func TestNotifier_Security(t *testing.T) {
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
 
 	t.Run("DoesNotLeakSignatureOnRedirect", func(t *testing.T) {
-		success, _ := w.sendGenericWebhook(redirectServer.URL, cve, "Asset", "test@example.com")
+		success, _ := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
 		if !success {
 			t.Fatalf("Request failed")
 		}
@@ -40,7 +41,7 @@ func TestNotifier_Security(t *testing.T) {
 	})
 
 	t.Run("DoesNotLeakHostHeaderOnRedirect", func(t *testing.T) {
-		success, _ := w.sendGenericWebhook(redirectServer.URL, cve, "Asset", "test@example.com")
+		success, _ := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
 		if !success {
 			t.Fatalf("Request failed")
 		}
@@ -63,7 +64,7 @@ func TestNotifier_Security(t *testing.T) {
 		}))
 		defer rsInner.Close()
 
-		success, err := w.sendGenericWebhook(rsInner.URL, cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), rsInner.URL, cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected failure on second hop redirect to private IP, but succeeded")
 		} else {
@@ -80,7 +81,7 @@ func TestNotifier_Security(t *testing.T) {
 		}))
 		defer rsInner.Close()
 
-		success, err := w.sendGenericWebhook(rsInner.URL, cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), rsInner.URL, cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected failure on invalid scheme redirect, but succeeded")
 		} else {
@@ -96,8 +97,8 @@ func TestNotifier_RequestErrorsDoNotLeakWebhookURL(t *testing.T) {
 	// Non-standard port is refused by the dialer, producing a *url.Error that embeds the URL.
 	secretURL := "https://hooks.example.com:8443/services/T000/B000/SUPERSECRET"
 
-	_, slackErr := w.postJSON(secretURL, map[string]string{"text": "x"})
-	_, hookErr := w.sendGenericWebhook(secretURL, cve, "", "")
+	_, slackErr := w.postJSON(context.Background(), secretURL, map[string]string{"text": "x"})
+	_, hookErr := w.sendGenericWebhook(context.Background(), secretURL, cve, "", "")
 	for _, msg := range []string{slackErr, hookErr} {
 		if msg == "" {
 			t.Fatal("expected an error message")
@@ -140,7 +141,7 @@ func TestNotifier_MalformedRedirectDoesNotLeakLocation(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	_, msg := (&Worker{}).postJSON(ts.URL+"/hook", map[string]string{"text": "x"})
+	_, msg := (&Worker{}).postJSON(context.Background(), ts.URL+"/hook", map[string]string{"text": "x"})
 	if strings.Contains(msg, "SUPERSECRET") || strings.Contains(msg, "%zz") {
 		t.Errorf("error message leaks the Location header: %q", msg)
 	}

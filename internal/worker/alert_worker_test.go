@@ -237,7 +237,7 @@ func TestWorkerAlert_SendAlert(t *testing.T) {
 				}
 				cve := &models.CVE{CVEID: "CVE-2023-0001", CVSSScore: 9.5}
 
-				success := w.sendAlert(sub, cve, "user@example.com", "Asset1")
+				success := w.sendAlert(context.Background(), sub, cve, "user@example.com", "Asset1")
 				if success != tt.shouldPass {
 					t.Errorf("expected success %v, got %v", tt.shouldPass, success)
 				}
@@ -255,7 +255,7 @@ func TestWorkerAlert_SendAlert(t *testing.T) {
 		cve := &models.CVE{CVEID: "CVE-CRIT", CVSSScore: 10.0, CISAKEV: true}
 		sub := models.UserSubscription{EnableEmail: true}
 
-		w.sendAlert(sub, cve, "user@example.com", "Asset")
+		w.sendAlert(context.Background(), sub, cve, "user@example.com", "Asset")
 
 		if mailer.Count != 1 {
 			t.Errorf("expected 1 email sent, got %d", mailer.Count)
@@ -305,7 +305,7 @@ func TestWorkerAlert_ProcessUserBuffer(t *testing.T) {
 
 		rdb.RPush(context.Background(), key, data1, data2)
 
-		if err := w.processUserBuffer(context.Background(), userID); err != nil {
+		if err := w.processUserBuffer(context.Background(), flushPayload{UserID: userID, Mode: legacyBufferMode, WindowEnd: 1}, "alert_buffer_inflight:test"); err != nil {
 			t.Fatalf("processUserBuffer: %v", err)
 		}
 		if n := w.Mailer.(*EmailSenderMock).Count; n != 1 {

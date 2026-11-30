@@ -80,7 +80,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	// Hourly should buffer
 	w.bufferAlert(ctx, 1, cve, sub, "test@example.com", "Asset1")
 
-	llen, _ := rdb.LLen(ctx, "alert_buffer:1").Result()
+	llen, _ := rdb.LLen(ctx, "alert_buffer:1:hourly").Result()
 	if llen != 1 {
 		t.Errorf("Expected 1 alert in buffer for hourly mode, got %d", llen)
 	}
@@ -90,7 +90,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	// We need a mock for sendAlert or just verify it doesn't land in Redis
 	w.bufferAlert(ctx, 1, cveCritical, sub, "test@example.com", "Asset1")
 
-	llen, _ = rdb.LLen(ctx, "alert_buffer:1").Result()
+	llen, _ = rdb.LLen(ctx, "alert_buffer:1:hourly").Result()
 	if llen != 1 {
 		t.Errorf("Critical alert should have bypassed buffer, but LLEN is %d", llen)
 	}
@@ -123,12 +123,12 @@ func TestWorker_SlackTeamsDelivery(t *testing.T) {
 	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
-	success, err := w.sendSlackAlert(ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
+	success, err := w.sendSlackAlert(context.Background(), ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
 	if !success || err != "" {
 		t.Errorf("Slack delivery failed: %s", err)
 	}
 
-	success, err = w.sendTeamsAlert(ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
+	success, err = w.sendTeamsAlert(context.Background(), ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
 	if !success || err != "" {
 		t.Errorf("Teams delivery failed: %s", err)
 	}
@@ -158,7 +158,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
-	success, errStr := w.sendGenericWebhook(ts.URL, cve, "Asset1", "test@example.com")
+	success, errStr := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset1", "test@example.com")
 	if !success {
 		t.Fatalf("Signed webhook delivery failed: %s", errStr)
 	}

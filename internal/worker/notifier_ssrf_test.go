@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"cve-tracker/internal/models"
 	"cve-tracker/internal/security"
 	"net"
@@ -22,7 +23,7 @@ func TestWebhookSSRF_Vulnerabilities(t *testing.T) {
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
 
 	t.Run("BlocksNonStandardPort", func(t *testing.T) {
-		success, err := w.sendGenericWebhook(ts.URL, cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected non-standard port to be blocked, but it succeeded")
 		} else {
@@ -32,7 +33,7 @@ func TestWebhookSSRF_Vulnerabilities(t *testing.T) {
 
 	t.Run("BlocksPrivateIPOnStandardPort", func(t *testing.T) {
 		// We use a hostname that resolves to 127.0.0.1 but use port 80
-		success, err := w.sendGenericWebhook("http://127.0.0.1:80", cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), "http://127.0.0.1:80", cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected private IP to be blocked on port 80, but it succeeded")
 		} else {
@@ -55,7 +56,7 @@ func TestWebhookSSRF_AllowedPorts(t *testing.T) {
 	allowedPorts := []string{"80", "443", "8080", "8443"}
 	for _, port := range allowedPorts {
 		// We don't care if it actually connects, just that it doesn't return "blocked non-standard port"
-		success, err := w.sendGenericWebhook("http://1.1.1.1:"+port, cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), "http://1.1.1.1:"+port, cve, "Asset", "test@example.com")
 		_ = success
 		if err != "" && (err == "blocked non-standard port: "+port || (len(err) > 26 && err[:26] == "blocked non-standard port:")) {
 			t.Errorf("Port %s should be allowed, but got error: %s", port, err)
@@ -82,7 +83,7 @@ func TestWebhookSSRF_Redirects(t *testing.T) {
 	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_secret"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
 
-	success, err := w.sendGenericWebhook(redirectServer.URL, cve, "Asset", "test@example.com")
+	success, err := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
 
 	if !success {
 		t.Errorf("Redirect failed: %s", err)
