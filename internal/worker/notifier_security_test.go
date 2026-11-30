@@ -129,3 +129,22 @@ func TestDecryptWebhookURL_PlaintextFallback(t *testing.T) {
 		}
 	}
 }
+
+// A malformed Location header is quoted in the client error; the stored message
+// must keep only the class and host.
+func TestNotifier_MalformedRedirectDoesNotLeakLocation(t *testing.T) {
+	t.Setenv("TEST_MODE", "1")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://hooks.example.com/%zz/SUPERSECRET")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer ts.Close()
+
+	_, msg := (&Worker{}).postJSON(ts.URL+"/hook", map[string]string{"text": "x"})
+	if strings.Contains(msg, "SUPERSECRET") || strings.Contains(msg, "%zz") {
+		t.Errorf("error message leaks the Location header: %q", msg)
+	}
+	if !strings.HasPrefix(msg, "redirect blocked or invalid") {
+		t.Errorf("message = %q, want the redirect class", msg)
+	}
+}

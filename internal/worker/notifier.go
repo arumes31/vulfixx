@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"cve-tracker/internal/auth"
 	"cve-tracker/internal/config"
 	"cve-tracker/internal/models"
@@ -20,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -394,18 +397,46 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
 }
 
-// redactRequestError formats a client.Do error without the request URL: webhook
-// URLs carry their secret in the path and the message is stored in delivery logs.
+// errRedirectBlocked marks redirects refused by the webhook client's CheckRedirect.
+var errRedirectBlocked = errors.New("redirect blocked")
+
+// redactRequestError describes a client.Do error by a fixed class and the host
+// only: webhook URLs carry their secret in the path, the wrapped error can quote
+// them (a Location header, for one), and the message is stored in delivery logs.
 func redactRequestError(err error) string {
-	var uerr *url.Error
-	if !errors.As(err, &uerr) {
-		return err.Error()
-	}
 	host := ""
-	if u, perr := url.Parse(uerr.URL); perr == nil {
-		host = u.Hostname()
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		if u, perr := url.Parse(uerr.URL); perr == nil {
+			host = u.Hostname()
+		}
 	}
-	return fmt.Sprintf("%s %s: %v", uerr.Op, host, uerr.Err)
+	return fmt.Sprintf("%s (host %q)", classifyRequestError(err), host)
+}
+
+func classifyRequestError(err error) string {
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var recordErr tls.RecordHeaderError
+	var certErr *tls.CertificateVerificationError
+	var authErr x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	switch {
+	case errors.Is(err, errRedirectBlocked), strings.Contains(err.Error(), "Location header"):
+		return "redirect blocked or invalid"
+	case errors.As(err, &dnsErr):
+		return "DNS failure"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &recordErr), errors.As(err, &certErr), errors.As(err, &authErr),
+		errors.As(err, &hostErr), errors.As(err, &invalidErr):
+		return "TLS error"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	default:
+		return "request failed"
+	}
 }
 
 // decryptWebhookURL decrypts a stored webhook URL. Rows written before webhook
@@ -480,10 +511,10 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
-				return fmt.Errorf("too many redirects")
+				return fmt.Errorf("%w: too many redirects", errRedirectBlocked)
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("invalid redirect scheme: %s", req.URL.Scheme)
+				return fmt.Errorf("%w: invalid redirect scheme", errRedirectBlocked)
 			}
 			// Security: Strip signature and timestamp if host changes
 			if req.URL.Host != via[0].URL.Host {
