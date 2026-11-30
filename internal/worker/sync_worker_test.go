@@ -467,7 +467,8 @@ func TestWorkerSync_OSV(t *testing.T) {
 		}
 	})
 
-	t.Run("FetchError_StillMarksAsChecked", func(t *testing.T) {
+	// A failed fetch is stamped so it leaves the queue head but retries in about a day.
+	t.Run("FetchError_RetriesInADay", func(t *testing.T) {
 		mock, err := db.SetupTestDB()
 		if err != nil {
 			t.Fatalf("failed to setup mock db: %v", err)
@@ -484,7 +485,7 @@ func TestWorkerSync_OSV(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cve_id, vendor, product, affected_products FROM cves WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days' ORDER BY osv_last_updated ASC NULLS FIRST LIMIT 1000")).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id", "vendor", "product", "affected_products"}).AddRow(3, "CVE-OSV-ERR", "", "", []byte(`[]`)))
 		mock.ExpectBegin()
-		mock.ExpectBatch().ExpectExec(regexp.QuoteMeta("UPDATE cves SET osv_last_updated = NOW() WHERE id = $1")).
+		mock.ExpectBatch().ExpectExec(regexp.QuoteMeta("UPDATE cves SET osv_last_updated = NOW() - INTERVAL '29 days' WHERE id = $1")).
 			WithArgs(3).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectCommit()
