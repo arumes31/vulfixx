@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 var defaultCISAKEVURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -43,23 +41,6 @@ func (w *Worker) fetchCISAKEVPeriodically(ctx context.Context) {
 			w.runWithLock(ctx, "cisa_kev_sync", 30*time.Minute, w.fetchFromCISAKEV)
 		}
 	}
-}
-
-func queryStrings(ctx context.Context, tx pgx.Tx, sql string) ([]string, error) {
-	rows, err := tx.Query(ctx, sql)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
 }
 
 func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
@@ -117,10 +98,11 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Remember the current KEV set: CVEs that newly enter it are re-evaluated for
-	// alerts, since "cisa = true" filters could not match when the CVE was first synced.
-	priorKEV, err := queryStrings(ctx, tx, "SELECT cve_id FROM cves WHERE cisa_kev = true")
-	if err != nil {
+	// CVEs that newly enter KEV are re-evaluated for alerts, since "cisa = true"
+	// filters could not match when the CVE was first synced. The first sync (no KEV
+	// rows yet) would flip the whole catalog, so it alerts on nothing.
+	var firstSync bool
+	if err := tx.QueryRow(ctx, "SELECT NOT EXISTS (SELECT 1 FROM cves WHERE cisa_kev = true)").Scan(&firstSync); err != nil {
 		slog.Error("Worker: [ERROR] Failed to read current CISA KEV set", "error", err)
 		return
 	}
@@ -195,26 +177,32 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 			}
 		}
 	}
-	// Only CVEs CISA listed in the last week count as newly added: rows inserted by
-	// an NVD backfill also flip from false, and the first sync would flip the whole
-	// catalog; neither should alert on old CVEs.
-	recentlyListed := make(map[string]bool)
+	// Newly added = in KEV, alert not yet enqueued, and listed by CISA in the last
+	// week: rows inserted by an NVD backfill also flip to KEV and must not alert on
+	// old CVEs. kev_alert_enqueued_at is set only once the queue took the job, so a
+	// failed enqueue is retried by the next sync.
+	var recentlyListed []string
 	cutoff := time.Now().AddDate(0, 0, -7)
 	for _, v := range kevResp.Vulnerabilities {
 		if added, err := time.Parse("2006-01-02", v.DateAdded); err == nil && added.After(cutoff) {
-			recentlyListed[v.CVEID] = true
+			recentlyListed = append(recentlyListed, v.CVEID)
 		}
 	}
 	var newlyAdded []models.CVE
-	if len(priorKEV) > 0 && len(recentlyListed) > 0 {
-		rows, err := tx.Query(ctx, "SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT (cve_id = ANY($1))", priorKEV)
+	if firstSync {
+		if _, err := tx.Exec(ctx, "UPDATE cves SET kev_alert_enqueued_at = NOW() WHERE cisa_kev = true AND kev_alert_enqueued_at IS NULL"); err != nil {
+			slog.Error("Worker: [ERROR] Failed to mark initial KEV entries as handled", "error", err)
+			return
+		}
+	} else if len(recentlyListed) > 0 {
+		rows, err := tx.Query(ctx, "SELECT id, cve_id FROM cves WHERE cisa_kev = true AND kev_alert_enqueued_at IS NULL AND cve_id = ANY($1)", recentlyListed)
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to read newly added KEV entries", "error", err)
 			return
 		}
 		for rows.Next() {
 			var c models.CVE
-			if err := rows.Scan(&c.ID, &c.CVEID); err == nil && recentlyListed[c.CVEID] {
+			if err := rows.Scan(&c.ID, &c.CVEID); err == nil {
 				newlyAdded = append(newlyAdded, c)
 			}
 		}
@@ -228,9 +216,18 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 		slog.Error("Worker: [ERROR] Failed to commit KEV transaction", "error", err)
 		return
 	}
+	var enqueued []int
 	for _, c := range newlyAdded {
 		if err := w.enqueueAlertsForCVE(ctx, c); err != nil {
 			slog.Error("Worker: [ERROR] Failed to enqueue alerts for new KEV entry", "cve_id", c.CVEID, "error", err)
+			continue
+		}
+		enqueued = append(enqueued, c.ID)
+	}
+	if len(enqueued) > 0 {
+		// If this fails the next sync enqueues again; alert_history claims stop duplicate alerts.
+		if _, err := w.Pool.Exec(ctx, "UPDATE cves SET kev_alert_enqueued_at = NOW() WHERE id = ANY($1)", enqueued); err != nil {
+			slog.Error("Worker: [ERROR] Failed to record enqueued KEV alerts", "error", err)
 		}
 	}
 	w.updateTaskStats(ctx, "cisa_kev_sync")

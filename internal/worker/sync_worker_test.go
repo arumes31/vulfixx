@@ -195,13 +195,10 @@ func TestWorkerSync_CISA(t *testing.T) {
 		defaultCISAKEVURL = ts.URL
 		defer func() { defaultCISAKEVURL = oldURL }()
 
-		expectKEVUpdates := func(prior []string) {
+		expectKEVUpdates := func(firstSync bool) {
 			mock.ExpectBegin()
-			priorRows := pgxmock.NewRows([]string{"cve_id"})
-			for _, id := range prior {
-				priorRows.AddRow(id)
-			}
-			mock.ExpectQuery("SELECT cve_id FROM cves WHERE cisa_kev = true").WillReturnRows(priorRows)
+			mock.ExpectQuery("SELECT NOT EXISTS .SELECT 1 FROM cves WHERE cisa_kev = true.").
+				WillReturnRows(pgxmock.NewRows([]string{"not_exists"}).AddRow(firstSync))
 			mock.ExpectExec("UPDATE cves SET cisa_kev = false, cisa_ransomware = false WHERE cisa_kev = true OR cisa_ransomware = true").WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 			mock.ExpectExec("UPDATE cves SET cisa_kev = true WHERE cve_id = ANY").
 				WithArgs([]string{"CVE-2023-1111"}).
@@ -212,8 +209,10 @@ func TestWorkerSync_CISA(t *testing.T) {
 			mock.ExpectExec("UPDATE cves SET cisa_kev_data").WithArgs([]string{"CVE-2023-1111"}, pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		}
 
-		// First sync (no prior KEV rows): no alerts for the whole catalog.
-		expectKEVUpdates(nil)
+		// First sync (no prior KEV rows): no alerts for the whole catalog, only marked as handled.
+		expectKEVUpdates(true)
+		mock.ExpectExec("UPDATE cves SET kev_alert_enqueued_at = NOW.. WHERE cisa_kev = true AND kev_alert_enqueued_at IS NULL").
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectCommit()
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -235,10 +234,27 @@ func TestWorkerSync_CISA(t *testing.T) {
 		defer func() { _ = w.AsynqClient.Close(); w.AsynqClient = nil }()
 		inspector := asynq.NewInspector(asynqOpt)
 		defer func() { _ = inspector.Close() }()
-		expectKEVUpdates([]string{"CVE-2020-0001"})
-		mock.ExpectQuery("SELECT id, cve_id FROM cves WHERE cisa_kev = true AND NOT").WithArgs([]string{"CVE-2020-0001"}).
-			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id"}).AddRow(5, "CVE-2023-1111"))
-		mock.ExpectCommit()
+		expectNewEntry := func() {
+			expectKEVUpdates(false)
+			mock.ExpectQuery("SELECT id, cve_id FROM cves WHERE cisa_kev = true AND kev_alert_enqueued_at IS NULL AND cve_id = ANY").WithArgs([]string{"CVE-2023-1111"}).
+				WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id"}).AddRow(5, "CVE-2023-1111"))
+			mock.ExpectCommit()
+		}
+
+		// The enqueue fails: the entry is not marked, so the next sync retries it.
+		asynqClient := w.AsynqClient
+		w.AsynqClient = nil
+		expectNewEntry()
+		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		w.fetchFromCISAKEV(context.Background())
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations after failed enqueue: %v", err)
+		}
+
+		w.AsynqClient = asynqClient
+		expectNewEntry()
+		mock.ExpectExec("UPDATE cves SET kev_alert_enqueued_at = NOW.. WHERE id = ANY").WithArgs([]int{5}).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 		w.fetchFromCISAKEV(context.Background())
