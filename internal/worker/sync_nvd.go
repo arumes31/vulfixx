@@ -618,8 +618,9 @@ func (w *Worker) upsertCVEs(ctx context.Context, entries []NVDCVEEntry, isBackfi
 				_ = w.Redis.Del(ctx, "public_dashboard_default_v2", "vulfixx:dashboard_stats").Err()
 			}
 
-			// Only queue LLM enrichment when this sync could not determine the vendor/product.
-			if savedModel.Vendor == "" || savedModel.Product == "" {
+			// Queue LLM enrichment when this sync could not determine the vendor/product,
+			// or only got them from heuristics because the LLM failed or was skipped.
+			if !llmSuccess || savedModel.Vendor == "" || savedModel.Product == "" {
 				select {
 				case w.enrichmentQueue <- savedModel.ID:
 				default:
