@@ -5,6 +5,7 @@ import (
 	"context"
 	"cve-tracker/internal/db"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -561,6 +562,30 @@ func TestClearBackfillProgress(t *testing.T) {
 
 	w.clearBackfillProgress(ctx)
 
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+// A failed read of the last sync time stops the sync: running without it would
+// advance last_run and lose the outage window for good.
+func TestWorkerSync_CISA_StopsWithoutBaseline(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	w := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, http.DefaultClient)
+	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_, _ = rw.Write([]byte(`{"vulnerabilities":[]}`))
+	}))
+	defer ts.Close()
+	oldURL := defaultCISAKEVURL
+	defaultCISAKEVURL = ts.URL
+	defer func() { defaultCISAKEVURL = oldURL }()
+
+	mock.ExpectQuery("SELECT last_run FROM worker_sync_stats").WillReturnError(errors.New("db down"))
+	w.fetchFromCISAKEV(context.Background())
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
 	}

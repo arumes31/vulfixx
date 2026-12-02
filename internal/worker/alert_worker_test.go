@@ -451,6 +451,16 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 		}
 	})
 
+	t.Run("flood_protection_returns_claim_read_error", func(t *testing.T) {
+		cve := &models.CVE{ID: 31, CVEID: "CVE-TEST-31"}
+		rdb.Set(ctx, floodKey, 50, 0)
+		mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, cve.ID).WillReturnError(errors.New("db down"))
+
+		if got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil); got || err == nil {
+			t.Errorf("got (%v, %v), want (false, error) so the task retries", got, err)
+		}
+	})
+
 	t.Run("claim_error_is_returned", func(t *testing.T) {
 		rdb.Set(ctx, floodKey, 0, 0)
 		cve := &models.CVE{ID: 4, CVEID: "CVE-TEST-4"}

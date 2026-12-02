@@ -4,12 +4,15 @@ import (
 	"context"
 	"cve-tracker/internal/models"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var defaultCISAKEVURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -95,7 +98,13 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 	// last successful sync if that is longer ago (an outage must not lose additions).
 	cutoff := time.Now().AddDate(0, 0, -30)
 	var lastSync time.Time
-	if err := w.Pool.QueryRow(ctx, "SELECT last_run FROM worker_sync_stats WHERE task_name = 'cisa_kev_sync'").Scan(&lastSync); err == nil && lastSync.AddDate(0, 0, -7).Before(cutoff) {
+	err = w.Pool.QueryRow(ctx, "SELECT last_run FROM worker_sync_stats WHERE task_name = 'cisa_kev_sync'").Scan(&lastSync)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// Syncing without the baseline would advance last_run and lose the outage window.
+		slog.Error("Worker: [ERROR] Failed to read last CISA KEV sync", "error", err)
+		return
+	}
+	if err == nil && lastSync.AddDate(0, 0, -7).Before(cutoff) {
 		cutoff = lastSync.AddDate(0, 0, -7)
 	}
 

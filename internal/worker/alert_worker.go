@@ -478,7 +478,13 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		// A pending claim left by a dead worker is an alert already admitted: keep
 		// retrying it until the hour passes instead of dropping it.
 		var status string
-		if err := w.Pool.QueryRow(ctx, "SELECT status FROM alert_history WHERE user_id = $1 AND cve_id = $2", userID, cve.ID).Scan(&status); err == nil && status == "pending" {
+		err := w.Pool.QueryRow(ctx, "SELECT status FROM alert_history WHERE user_id = $1 AND cve_id = $2", userID, cve.ID).Scan(&status)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return false, nil
+		case err != nil:
+			return false, fmt.Errorf("read alert claim for throttled user %d, %s: %w", userID, cve.CVEID, err)
+		case status == "pending":
 			return false, fmt.Errorf("alert for user %d, %s is claimed but throttled; retrying", userID, cve.CVEID)
 		}
 		return false, nil
