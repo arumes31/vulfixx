@@ -81,7 +81,7 @@ flowchart LR
 - **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [LLM Intelligence](#-llm-intelligence-optional)).
 
 ### Prioritization and alerting
-- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and case-insensitive `regex:` terms, combined with `&&` and `||`. Filters see the stored EPSS and KEV values, and a CVE newly added to CISA KEV triggers a fresh alert.
+- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and case-insensitive `regex:` terms, combined with `&&` and `||`. Filters see the stored EPSS and KEV values, and a CVE newly added to CISA KEV is re-checked, so `cisa = true` monitors fire for it (users already alerted about that CVE are not alerted twice).
 - **Keywords** can list several products separated by commas; alerts, dashboard, CSV export and RSS all match each one.
 - **Asset-linked monitoring** that maps CVEs to your infrastructure via keywords, with P0–P3 priorities.
 - **Alert routing** to different channels by severity or risk profile.

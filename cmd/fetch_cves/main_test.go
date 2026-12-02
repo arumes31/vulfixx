@@ -59,7 +59,7 @@ func TestToTestCVE(t *testing.T) {
 							{
 								CPEMatch: []models.CPEMatch{
 									{
-										Criteria: "cpe:2.3:a:Vendor:Product:1.0:*:*:*:*:*:*:*",
+										Criteria:   "cpe:2.3:a:Vendor:Product:1.0:*:*:*:*:*:*:*",
 										Vulnerable: true,
 									},
 								},

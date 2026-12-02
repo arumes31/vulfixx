@@ -172,7 +172,9 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 		sub.WebhookURL = decryptWebhookURL(webhookURL)
 		sub.SlackWebhookURL = decryptWebhookURL(slackURL)
 		sub.TeamsWebhookURL = decryptWebhookURL(teamsURL)
-		if notifiedUsers[sub.UserID] {
+		// A monitor with no deliverable channel must not claim the alert, or it
+		// would block the user's other matching monitors.
+		if notifiedUsers[sub.UserID] || len(alertChannels(sub)) == 0 {
 			continue
 		}
 		if matchCVE(cve, sub) {

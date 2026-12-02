@@ -502,7 +502,7 @@ func (a *App) consumeCaptcha(w http.ResponseWriter, r *http.Request, answer stri
 	delete(session.Values, "captcha_answer")
 	delete(session.Values, "captcha_id")
 	_ = session.Save(r, w)
-	if expected == 0 || actual != expected || a.Redis == nil {
+	if expected == 0 || a.Redis == nil {
 		return false
 	}
 	issued, _, ok := strings.Cut(id, ".")
@@ -510,12 +510,14 @@ func (a *App) consumeCaptcha(w http.ResponseWriter, r *http.Request, answer stri
 	if !ok || err != nil || time.Since(time.Unix(issuedAt, 0)) > captchaTTL {
 		return false
 	}
+	// Burn the id before checking the answer: a replayed CookieStore cookie must
+	// not get a second try after a wrong answer.
 	fresh, err := a.Redis.SetNX(r.Context(), "captcha_used:"+id, 1, captchaTTL).Result()
 	if err != nil {
 		log.Printf("Captcha: cannot record use, rejecting: %v", err)
 		return false
 	}
-	return fresh
+	return fresh && actual == expected
 }
 
 // ResendVerificationInlineHandler handles AJAX "resend verification" requests

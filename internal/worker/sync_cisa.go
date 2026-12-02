@@ -178,11 +178,12 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 		}
 	}
 	// Newly added = in KEV, alert not yet enqueued, and listed by CISA in the last
-	// week: rows inserted by an NVD backfill also flip to KEV and must not alert on
-	// old CVEs. kev_alert_enqueued_at is set only once the queue took the job, so a
-	// failed enqueue is retried by the next sync.
+	// 30 days: rows inserted by an NVD backfill also flip to KEV and must not alert
+	// on old CVEs. kev_alert_enqueued_at is set only once the queue took the job, so
+	// a failed enqueue is retried by the next sync.
+	// shortcut: KEV additions made during a sync outage longer than 30 days are not alerted.
 	var recentlyListed []string
-	cutoff := time.Now().AddDate(0, 0, -7)
+	cutoff := time.Now().AddDate(0, 0, -30)
 	for _, v := range kevResp.Vulnerabilities {
 		if added, err := time.Parse("2006-01-02", v.DateAdded); err == nil && added.After(cutoff) {
 			recentlyListed = append(recentlyListed, v.CVEID)

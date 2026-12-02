@@ -320,11 +320,16 @@ func (w *Worker) processUserBuffer(ctx context.Context, p flushPayload, inflight
 		return errors.Join(deliverErr, fmt.Errorf("record alert delivery for user %d: %w", p.UserID, err))
 	}
 
-	// Alerts left over by the per-flush cap get their own flush shortly.
-	if n, err := w.Redis.LLen(rctx, key).Result(); err == nil && n > 0 {
+	// Alerts left over by the per-flush cap get their own flush shortly. If that
+	// cannot be scheduled, fail so the retry takes them (the batch is already recorded).
+	n, err := w.Redis.LLen(rctx, key).Result()
+	if err != nil {
+		return errors.Join(deliverErr, fmt.Errorf("check remaining alerts for user %d: %w", p.UserID, err))
+	}
+	if n > 0 {
 		at := windowEnd(bufferTimeHigh)
 		if err := w.scheduleBufferFlush(rctx, flushPayload{UserID: p.UserID, Mode: p.Mode, WindowEnd: at.Unix()}, at); err != nil {
-			slog.Error("Worker: failed to schedule follow-up alert flush", "user_id", p.UserID, "error", err)
+			return errors.Join(deliverErr, fmt.Errorf("schedule follow-up alert flush for user %d: %w", p.UserID, err))
 		}
 	}
 	return deliverErr
@@ -347,10 +352,11 @@ func restrictChannels(sub models.UserSubscription, only []string) models.UserSub
 	if len(only) == 0 {
 		return sub
 	}
-	sub.EnableEmail = slices.Contains(only, "email")
-	sub.EnableWebhook = slices.Contains(only, "webhook")
-	sub.EnableSlack = slices.Contains(only, "slack")
-	sub.EnableTeams = slices.Contains(only, "teams")
+	// Intersect with the current flags: a channel the user disabled since stays off.
+	sub.EnableEmail = sub.EnableEmail && slices.Contains(only, "email")
+	sub.EnableWebhook = sub.EnableWebhook && slices.Contains(only, "webhook")
+	sub.EnableSlack = sub.EnableSlack && slices.Contains(only, "slack")
+	sub.EnableTeams = sub.EnableTeams && slices.Contains(only, "teams")
 	sub.EnableBrowserPush = false
 	return sub
 }

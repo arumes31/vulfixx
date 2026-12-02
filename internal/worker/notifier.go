@@ -470,7 +470,8 @@ func decryptWebhookURL(stored string) string {
 	return ""
 }
 
-func newSafeHTTPClient(timeout time.Duration) *http.Client {
+// allowedWebhookPorts is 80 and 443 plus any ports listed in ALLOWED_WEB_PORTS.
+func allowedWebhookPorts() map[string]bool {
 	allowedPorts := map[string]bool{"80": true, "443": true}
 	if extraPorts := os.Getenv("ALLOWED_WEB_PORTS"); extraPorts != "" {
 		for _, p := range strings.Split(extraPorts, ",") {
@@ -478,6 +479,11 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 		}
 		slog.Warn("Worker: [SECURITY] Non-default webhook ports are enabled via ALLOWED_WEB_PORTS. Ensure internal services are not exposed.", "allowed_ports", extraPorts)
 	}
+	return allowedPorts
+}
+
+func newSafeHTTPClient(timeout time.Duration) *http.Client {
+	allowedPorts := allowedWebhookPorts()
 
 	dialer := &net.Dialer{
 		Timeout:   timeout,

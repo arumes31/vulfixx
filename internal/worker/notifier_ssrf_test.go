@@ -42,24 +42,12 @@ func TestWebhookSSRF_Vulnerabilities(t *testing.T) {
 	})
 }
 
-func TestWebhookSSRF_AllowedPorts(t *testing.T) {
-	// We allow 80, 443, 8080, 8443
-	// We can't easily test "Success" because it will still block 127.0.0.1 if TEST_MODE=0.
-	// So we use TEST_MODE=1 to check if the port restriction is NOT triggered for these ports.
-
-	t.Setenv("TEST_MODE", "1")
-	t.Setenv("WEBHOOK_SECRET", "test_secret")
-
-	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_secret"}
-	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
-
-	allowedPorts := []string{"80", "443", "8080", "8443"}
-	for _, port := range allowedPorts {
-		// We don't care if it actually connects, just that it doesn't return "blocked non-standard port"
-		success, err := w.sendGenericWebhook(context.Background(), "http://1.1.1.1:"+port, cve, "Asset", "test@example.com")
-		_ = success
-		if err != "" && (err == "blocked non-standard port: "+port || (len(err) > 26 && err[:26] == "blocked non-standard port:")) {
-			t.Errorf("Port %s should be allowed, but got error: %s", port, err)
+func TestAllowedWebhookPorts(t *testing.T) {
+	t.Setenv("ALLOWED_WEB_PORTS", "8443")
+	ports := allowedWebhookPorts()
+	for port, want := range map[string]bool{"443": true, "8443": true, "6379": false} {
+		if ports[port] != want {
+			t.Errorf("port %s allowed = %v, want %v", port, ports[port], want)
 		}
 	}
 }

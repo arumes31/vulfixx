@@ -68,6 +68,9 @@ func (e *bufferEnv) scheduled(t *testing.T) map[string]*asynq.TaskInfo {
 	}
 	out := make(map[string]*asynq.TaskInfo)
 	for _, task := range append(tasks, pending...) {
+		if prev, dup := out[string(task.Payload)]; dup {
+			t.Fatalf("two tasks (%s, %s) share payload %s", prev.ID, task.ID, task.Payload)
+		}
 		out[string(task.Payload)] = task
 	}
 	return out
@@ -503,5 +506,13 @@ func TestHandleFlushAlertBufferTask_LegacyPayload(t *testing.T) {
 	}
 	if mailer.Count != 1 || !strings.Contains(mailer.LastSubject, "CVE-OLD") {
 		t.Errorf("legacy buffer not delivered: %d mails", mailer.Count)
+	}
+}
+
+func TestRestrictChannels_KeepsDisabledChannelsOff(t *testing.T) {
+	sub := models.UserSubscription{EnableEmail: true, EnableSlack: false}
+	got := restrictChannels(sub, []string{"email", "slack"})
+	if !got.EnableEmail || got.EnableSlack {
+		t.Fatalf("got email=%v slack=%v, want email on and the disabled slack off", got.EnableEmail, got.EnableSlack)
 	}
 }
