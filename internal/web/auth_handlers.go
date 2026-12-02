@@ -831,6 +831,7 @@ func (a *App) ErrorReportHandler(w http.ResponseWriter, r *http.Request) {
 // a failure leaves the user waiting out the resend backoff, so it is logged.
 func (a *App) rollbackResend(r *http.Request, userID int, oldToken string, oldLastResend *time.Time) {
 	if err := auth.RollbackResend(r.Context(), userID, oldToken, oldLastResend); err != nil {
+		// #nosec G706 -- userID is an integer, err is a DB error
 		log.Printf("Error rolling back verification resend for user %d: %v", userID, err)
 	}
 }
