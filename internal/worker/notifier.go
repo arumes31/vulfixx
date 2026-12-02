@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"cve-tracker/internal/auth"
 	"cve-tracker/internal/config"
 	"cve-tracker/internal/models"
 	"cve-tracker/internal/security"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -19,10 +22,42 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
-func (w *Worker) sendAlert(sub models.UserSubscription, cve *models.CVE, email, assetName string) bool {
+// sendAlert delivers an alert on every enabled channel. It reports success when
+// at least one channel delivered, or when no channel is deliverable (retrying
+// would never change that).
+func (w *Worker) sendAlert(ctx context.Context, sub models.UserSubscription, cve *models.CVE, email, assetName string) bool {
+	failed, err := w.deliverAlert(ctx, sub, cve, email, assetName)
+	if err != nil {
+		return false
+	}
+	return len(failed) == 0 || len(failed) < len(alertChannels(sub))
+}
+
+// alertChannels lists the channels sendAlert attempts for a subscription.
+func alertChannels(sub models.UserSubscription) []string {
+	var chans []string
+	if sub.EnableEmail {
+		chans = append(chans, "email")
+	}
+	if sub.EnableWebhook && sub.WebhookURL != "" {
+		chans = append(chans, "webhook")
+	}
+	if sub.EnableSlack && sub.SlackWebhookURL != "" {
+		chans = append(chans, "slack")
+	}
+	if sub.EnableTeams && sub.TeamsWebhookURL != "" {
+		chans = append(chans, "teams")
+	}
+	return chans
+}
+
+// deliverAlert sends the alert on every enabled channel and returns the
+// channels that failed; an error means nothing was sent (every channel failed).
+func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, cve *models.CVE, email, assetName string) ([]string, error) {
 	redacted := security.MaskEmail(email)
 	slog.Info("ALERT: Processing multi-channel alert", "email", redacted, "cve_id", cve.CVEID)
 
@@ -30,90 +65,73 @@ func (w *Worker) sendAlert(sub models.UserSubscription, cve *models.CVE, email, 
 	actionToken, err := auth.GenerateToken()
 	if err != nil {
 		slog.Error("ALERT: Failed to generate action token", "cve_id", cve.CVEID, "error", err)
-		return false
+		return alertChannels(sub), err
 	}
 
 	// Store action token in Redis for buttons
 	actionData, err := json.Marshal(map[string]interface{}{"user_id": sub.UserID, "cve_id": cve.ID, "keyword": sub.Keyword})
 	if err != nil {
 		slog.Error("ALERT: Failed to marshal action data", "cve_id", cve.CVEID, "error", err)
-		return false
+		return alertChannels(sub), err
 	}
-	if err := w.Redis.Set(context.Background(), "alert_action:"+actionToken, actionData, 48*time.Hour).Err(); err != nil {
+	if err := w.Redis.Set(ctx, "alert_action:"+actionToken, actionData, 48*time.Hour).Err(); err != nil {
 		slog.Error("ALERT: Failed to store action token in Redis", "cve_id", cve.CVEID, "error", err)
-		return false
+		return alertChannels(sub), err
 	}
 
 	baseURL := config.AppConfig.BaseURL
 
+	type result struct {
+		channel string
+		ok      bool
+	}
 	var wg sync.WaitGroup
-	results := make(chan bool, 5)
-
-	// 1. Email
-	if sub.EnableEmail {
+	results := make(chan result, 4)
+	run := func(channel string, send func() (bool, string)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			success := w.sendEmailAlert(email, cve, sev, color, actionToken, baseURL)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "email", success, "")
-			results <- success
+			ok, errMsg := send()
+			w.logDelivery(sub.UserID, sub.ID, cve.ID, channel, ok, errMsg)
+			results <- result{channel, ok}
 		}()
 	}
 
-	// 2. Webhook (Generic)
-	if sub.EnableWebhook && sub.WebhookURL != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			success, errMsg := w.sendGenericWebhook(sub.WebhookURL, cve, assetName, email)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "webhook", success, errMsg)
-			results <- success
-		}()
+	for _, channel := range alertChannels(sub) {
+		switch channel {
+		case "email":
+			run(channel, func() (bool, string) {
+				return w.sendEmailAlert(email, cve, sev, color, actionToken, baseURL), ""
+			})
+		case "webhook":
+			run(channel, func() (bool, string) { return w.sendGenericWebhook(ctx, sub.WebhookURL, cve, assetName, email) })
+		case "slack":
+			run(channel, func() (bool, string) {
+				return w.sendSlackAlert(ctx, sub.SlackWebhookURL, cve, assetName, color, actionToken, baseURL)
+			})
+		case "teams":
+			run(channel, func() (bool, string) {
+				return w.sendTeamsAlert(ctx, sub.TeamsWebhookURL, cve, assetName, color, actionToken, baseURL)
+			})
+		}
 	}
 
-	// 3. Slack
-	if sub.EnableSlack && sub.SlackWebhookURL != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			success, errMsg := w.sendSlackAlert(sub.SlackWebhookURL, cve, assetName, color, actionToken, baseURL)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "slack", success, errMsg)
-			results <- success
-		}()
-	}
-
-	// 4. Teams
-	if sub.EnableTeams && sub.TeamsWebhookURL != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			success, errMsg := w.sendTeamsAlert(sub.TeamsWebhookURL, cve, assetName, color, actionToken, baseURL)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "teams", success, errMsg)
-			results <- success
-		}()
-	}
-
-	// 5. Browser Push
+	// Browser Push: not implemented, so it is logged as failed and not counted
+	// as a delivery either way.
 	if sub.EnableBrowserPush {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			success := w.sendBrowserPush(sub.UserID, cve)
-			w.logDelivery(sub.UserID, sub.ID, cve.ID, "browser", success, "")
-			results <- success
-		}()
+		w.logDelivery(sub.UserID, sub.ID, cve.ID, "browser", w.sendBrowserPush(sub.UserID, cve), "browser push not implemented")
 	}
 
 	wg.Wait()
 	close(results)
 
-	hasAnySuccess := false
+	var failed []string
 	for r := range results {
-		if r {
-			hasAnySuccess = true
+		if !r.ok {
+			failed = append(failed, r.channel)
 		}
 	}
-	return hasAnySuccess
+	return failed, nil
 }
 
 func (w *Worker) logDelivery(userID, subID, cveID int, channel string, success bool, errMsg string) {
@@ -127,7 +145,7 @@ func (w *Worker) logDelivery(userID, subID, cveID int, channel string, success b
 
 	_, err := w.Pool.Exec(ctx, `
 		INSERT INTO notification_delivery_logs (user_id, subscription_id, cve_id, channel, status, error_message)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		VALUES ($1, NULLIF($2, 0), NULLIF($3, 0), $4, $5, $6)
 	`, userID, subID, cveID, channel, status, errMsg)
 	if err != nil {
 		slog.Error("Failed to log notification delivery", "error", err)
@@ -147,7 +165,7 @@ func getSeverityInfo(score float64) (string, string) {
 	return "Low", "#00cc66"
 }
 
-func (w *Worker) sendSlackAlert(webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
+func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
 	_ = color // For future use in Slack attachments
 	payload := map[string]interface{}{
 		"blocks": []interface{}{
@@ -183,10 +201,10 @@ func (w *Worker) sendSlackAlert(webhookURL string, cve *models.CVE, asset string
 			},
 		},
 	}
-	return w.postJSON(webhookURL, payload)
+	return w.postJSON(ctx, webhookURL, payload)
 }
 
-func (w *Worker) sendTeamsAlert(webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
+func (w *Worker) sendTeamsAlert(ctx context.Context, webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
 	_ = asset
 	_ = color
 	payload := map[string]interface{}{
@@ -213,17 +231,16 @@ func (w *Worker) sendTeamsAlert(webhookURL string, cve *models.CVE, asset string
 			},
 		},
 	}
-	return w.postJSON(webhookURL, payload)
+	return w.postJSON(ctx, webhookURL, payload)
 }
 
 func (w *Worker) sendBrowserPush(userID int, cve *models.CVE) bool {
-	// Implementation would use web-push-go and VAPID keys
-	// For now, we log the intent and could trigger a WebSocket event as a fallback
-	slog.Info("Browser Push triggered: Browser Push simulated/not implemented, recording as success for now", "user_id", userID, "cve_id", cve.CVEID)
-	return true
+	// Not implemented (would need web-push and VAPID keys), so never report success.
+	slog.Info("Browser Push not implemented, skipping", "user_id", userID, "cve_id", cve.CVEID)
+	return false
 }
 
-func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string) {
+func (w *Worker) postJSON(ctx context.Context, webhookURL string, payload interface{}) (bool, string) {
 	parsedURL, err := url.Parse(webhookURL)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return false, "invalid webhook URL scheme"
@@ -234,7 +251,7 @@ func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string)
 		return false, fmt.Sprintf("failed to marshal payload: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	client := newSafeHTTPClient(10 * time.Second)
@@ -247,7 +264,7 @@ func (w *Worker) postJSON(webhookURL string, payload interface{}) (bool, string)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
@@ -347,7 +364,7 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 	return err == nil
 }
 
-func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, email string) (bool, string) {
+func (w *Worker) sendGenericWebhook(ctx context.Context, webhookURL string, cve *models.CVE, asset, email string) (bool, string) {
 	parsedURL, err := url.Parse(webhookURL)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return false, "invalid scheme"
@@ -365,7 +382,7 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 	payload, _ := json.Marshal(payloadMap)
 
 	const webhookTimeout = 10 * time.Second
-	httpCtx, httpCancel := context.WithTimeout(context.Background(), webhookTimeout)
+	httpCtx, httpCancel := context.WithTimeout(ctx, webhookTimeout)
 	defer httpCancel()
 
 	client := newSafeHTTPClient(webhookTimeout)
@@ -388,7 +405,7 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err.Error()
+		return false, redactRequestError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -397,7 +414,64 @@ func (w *Worker) sendGenericWebhook(webhookURL string, cve *models.CVE, asset, e
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
 }
 
-func newSafeHTTPClient(timeout time.Duration) *http.Client {
+// errRedirectBlocked marks redirects refused by the webhook client's CheckRedirect.
+var errRedirectBlocked = errors.New("redirect blocked")
+
+// redactRequestError describes a client.Do error by a fixed class and the host
+// only: webhook URLs carry their secret in the path, the wrapped error can quote
+// them (a Location header, for one), and the message is stored in delivery logs.
+func redactRequestError(err error) string {
+	host := ""
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		if u, perr := url.Parse(uerr.URL); perr == nil {
+			host = u.Hostname()
+		}
+	}
+	return fmt.Sprintf("%s (host %q)", classifyRequestError(err), host)
+}
+
+func classifyRequestError(err error) string {
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var recordErr tls.RecordHeaderError
+	var certErr *tls.CertificateVerificationError
+	var authErr x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	switch {
+	case errors.Is(err, errRedirectBlocked), strings.Contains(err.Error(), "Location header"):
+		return "redirect blocked or invalid"
+	case errors.As(err, &dnsErr):
+		return "DNS failure"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &recordErr), errors.As(err, &certErr), errors.As(err, &authErr),
+		errors.As(err, &hostErr), errors.As(err, &invalidErr):
+		return "TLS error"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	default:
+		return "request failed"
+	}
+}
+
+// decryptWebhookURL decrypts a stored webhook URL. Rows written before webhook
+// encryption hold the plaintext URL, which fails to decrypt (it is not base64),
+// so an http(s) value that does not decrypt is used as-is.
+func decryptWebhookURL(stored string) string {
+	plain, err := models.DecryptWebhook(stored)
+	if err == nil {
+		return plain
+	}
+	if strings.HasPrefix(stored, "http://") || strings.HasPrefix(stored, "https://") {
+		return stored
+	}
+	return ""
+}
+
+// allowedWebhookPorts is 80 and 443 plus any ports listed in ALLOWED_WEB_PORTS.
+func allowedWebhookPorts() map[string]bool {
 	allowedPorts := map[string]bool{"80": true, "443": true}
 	if extraPorts := os.Getenv("ALLOWED_WEB_PORTS"); extraPorts != "" {
 		for _, p := range strings.Split(extraPorts, ",") {
@@ -405,6 +479,11 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 		}
 		slog.Warn("Worker: [SECURITY] Non-default webhook ports are enabled via ALLOWED_WEB_PORTS. Ensure internal services are not exposed.", "allowed_ports", extraPorts)
 	}
+	return allowedPorts
+}
+
+func newSafeHTTPClient(timeout time.Duration) *http.Client {
+	allowedPorts := allowedWebhookPorts()
 
 	dialer := &net.Dialer{
 		Timeout:   timeout,
@@ -455,10 +534,10 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
-				return fmt.Errorf("too many redirects")
+				return fmt.Errorf("%w: too many redirects", errRedirectBlocked)
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("invalid redirect scheme: %s", req.URL.Scheme)
+				return fmt.Errorf("%w: invalid redirect scheme", errRedirectBlocked)
 			}
 			// Security: Strip signature and timestamp if host changes
 			if req.URL.Host != via[0].URL.Host {

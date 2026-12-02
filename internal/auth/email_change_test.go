@@ -103,10 +103,10 @@ func TestRollbackResend(t *testing.T) {
 	defer mock.Close()
 
 	mock.ExpectExec("UPDATE users").
-		WithArgs("test@example.com", "old-token-123", pgxmock.AnyArg()).
+		WithArgs(42, "old-token-123", pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
-	err = RollbackResend(ctx, "test@example.com", "old-token-123", nil)
+	err = RollbackResend(ctx, 42, "old-token-123", nil)
 	if err != nil {
 		t.Errorf("RollbackResend failed: %v", err)
 	}

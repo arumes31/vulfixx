@@ -6,7 +6,23 @@ import (
 	"testing"
 
 	"github.com/pashagolub/pgxmock/v5"
+	goredis "github.com/redis/go-redis/v9"
+	"github.com/ulule/limiter/v3/drivers/store/memory"
+	limiter_redis "github.com/ulule/limiter/v3/drivers/store/redis"
 )
+
+// The rate limiter must use Redis for cluster clients too (they used to fall
+// back silently to a per-process memory store).
+var _ limiter_redis.Client = (*goredis.ClusterClient)(nil)
+
+func TestGetLimiter_UsesRedisStore(t *testing.T) {
+	mock, _ := pgxmock.NewPool()
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	if _, isMemory := app.getLimiter().Store.(*memory.Store); isMemory {
+		t.Errorf("expected the Redis store, got the in-memory fallback")
+	}
+}
 
 func TestMiddlewares_Consolidated(t *testing.T) {
 	t.Run("SecurityHeaders", func(t *testing.T) {

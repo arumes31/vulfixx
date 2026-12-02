@@ -13,14 +13,6 @@ func TestTemplateFuncs_Logic(t *testing.T) {
 	app := &App{}
 	funcs := app.GetTemplateFuncs()
 
-	t.Run("formatDate", func(t *testing.T) {
-		f := funcs["formatDate"].(func(time.Time) string)
-		dt := time.Date(2024, time.May, 15, 0, 0, 0, 0, time.UTC)
-		if got := f(dt); got != "May 15, 2024" {
-			t.Errorf("expected May 15, 2024, got %s", got)
-		}
-	})
-
 	t.Run("map", func(t *testing.T) {
 		f := funcs["map"].(func(...interface{}) map[string]interface{})
 		m := f("a", 1, "b", 2)
@@ -207,9 +199,6 @@ func TestTemplateFuncs_Logic(t *testing.T) {
 	t.Run("math", func(t *testing.T) {
 		if funcs["add"].(func(int, int) int)(1, 2) != 3 {
 			t.Error("add failed")
-		}
-		if funcs["subtract"].(func(int, int) int)(5, 2) != 3 {
-			t.Error("subtract failed")
 		}
 		if funcs["multiply"].(func(float64, float64) float64)(2.0, 3.0) != 6.0 {
 			t.Error("multiply failed")

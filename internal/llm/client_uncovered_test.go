@@ -3,8 +3,28 @@ package llm
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestProviderErrorBodyIsBounded(t *testing.T) {
+	huge := strings.Repeat("a", 3*maxErrorBodyBytes)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(huge))
+	}))
+	defer server.Close()
+
+	_, err := extractWithOllama(context.Background(), server.URL, "model", "desc")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if len(err.Error()) > maxErrorBodyBytes+200 {
+		t.Errorf("error message is %d bytes, want the body capped at %d", len(err.Error()), maxErrorBodyBytes)
+	}
+}
 
 func TestGoogleFailoverQuotaExceeded(t *testing.T) {
 	tests := []struct {

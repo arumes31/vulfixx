@@ -52,7 +52,7 @@ type dashboardMetrics struct {
 }
 
 func (a *App) DashboardHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -122,7 +122,7 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -131,9 +131,8 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 	activeTeamID, _ := a.GetActiveTeamID(r)
 
 	var req struct {
-		CVEID   int    `json:"cve_id"`
-		Status  string `json:"status"`
-		Version int    `json:"version"`
+		CVEID  int    `json:"cve_id"`
+		Status string `json:"status"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*10)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -152,19 +151,6 @@ func (a *App) UpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request) {
 		err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember)
 		if err != nil || !isMember {
 			a.SendResponse(w, r, false, "", "", "Forbidden: You are not a member of this team")
-			return
-		}
-	}
-
-	if req.Version > 0 {
-		res, err := a.Pool.Exec(r.Context(), "UPDATE cves SET version = version + 1 WHERE id = $1 AND version = $2", req.CVEID, req.Version)
-		if err != nil {
-			log.Printf("Optimistic Lock Exec Error: %v", err)
-			a.SendResponse(w, r, false, "", "", "Internal server error")
-			return
-		}
-		if res.RowsAffected() == 0 {
-			a.SendResponse(w, r, false, "", "", "Conflict: CVE has been modified by another analyst")
 			return
 		}
 	}
@@ -221,7 +207,7 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -230,9 +216,8 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 	activeTeamID, _ := a.GetActiveTeamID(r)
 
 	var req struct {
-		CVEID   int    `json:"cve_id"`
-		Notes   string `json:"notes"`
-		Version int    `json:"version"`
+		CVEID int    `json:"cve_id"`
+		Notes string `json:"notes"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*100)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -250,19 +235,6 @@ func (a *App) UpdateCVENoteHandler(w http.ResponseWriter, r *http.Request) {
 		err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember)
 		if err != nil || !isMember {
 			a.SendResponse(w, r, false, "", "", "Forbidden: You are not a member of this team")
-			return
-		}
-	}
-
-	if req.Version > 0 {
-		res, err := a.Pool.Exec(r.Context(), "UPDATE cves SET version = version + 1 WHERE id = $1 AND version = $2", req.CVEID, req.Version)
-		if err != nil {
-			log.Printf("Optimistic Lock Exec Error: %v", err)
-			a.SendResponse(w, r, false, "", "", "Internal server error")
-			return
-		}
-		if res.RowsAffected() == 0 {
-			a.SendResponse(w, r, false, "", "", "Conflict: CVE has been modified by another analyst")
 			return
 		}
 	}
@@ -301,7 +273,7 @@ func (a *App) BulkUpdateCVEStatusHandler(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -458,14 +430,30 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 		metrics.totalItems = 0
 	}
 
-	stats := a.fetchPublicDashboardStats(r.Context(), whereClause, args)
+	// Infinite-scroll requests only append rows; the charts and summary come
+	// from the first page, so skip the aggregate queries for them.
+	isScroll := isAJAX && (filters.page > 1 || filters.cursorStr != "")
+	var stats publicDashboardStats
+	if !isScroll {
+		stats = a.fetchPublicDashboardStats(r.Context(), whereClause, args)
+	}
 
 	renderData := a.preparePublicDashboardRenderData(r, filters, metrics, cves, stats)
+	if !isAJAX {
+		// Only the full page shows the trending marquee.
+		renderData["Trending"] = a.getTrendingCVEs(r)
+	}
 
 	if r.URL.RawQuery == "" || r.URL.RawQuery == "page=1" {
 		a.savePublicDashboardToCache(r.Context(), filters, metrics, cves, stats, renderData)
 	}
 
+	if isScroll {
+		a.renderAJAX(w, map[string]interface{}{
+			"CVEs": cves, "Page": renderData["Page"], "TotalPages": renderData["TotalPages"], "CanScroll": renderData["CanScroll"],
+		})
+		return
+	}
 	if isAJAX {
 		a.renderAJAX(w, renderData)
 		return
@@ -474,7 +462,7 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	// Attached after the cache save on purpose: the page cache serialises a typed
 	// struct with no rail fields, so anything added before the save is dropped. Rails
 	// carry their own Redis cache, so doing this per-render is cheap.
-	_, loggedIn := a.GetUserID(r)
+	_, loggedIn := a.GetActiveUserID(r)
 	a.attachRailData(r.Context(), renderData, loggedIn)
 
 	a.RenderTemplate(w, r, "public_dashboard.html", renderData)
@@ -610,7 +598,7 @@ func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fetch user assets if logged in for automatic matching
 	var userAssets []map[string]interface{}
-	if userID, ok := a.GetUserID(r); ok {
+	if userID, ok := a.GetActiveUserID(r); ok {
 		rows, err := a.Pool.Query(r.Context(), `
 			SELECT a.name, COALESCE(array_agg(ak.keyword) FILTER (WHERE ak.keyword IS NOT NULL), '{}')
 			FROM assets a
@@ -646,7 +634,13 @@ func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *App) renderAJAX(w http.ResponseWriter, renderData any) {
+// ajaxMetaKeys are the renderData fields the dashboard JS reads from an AJAX
+// response (paging, summary cards, charts). Keys that are absent, such as the
+// aggregates on infinite-scroll requests, are simply left out.
+var ajaxMetaKeys = []string{"Page", "TotalPages", "CanScroll", "Total", "KevCount", "CritCount",
+	"SeverityCounts", "TopCWEs", "EPSSDist", "Sort", "Order"}
+
+func (a *App) renderAJAX(w http.ResponseWriter, renderData map[string]interface{}) {
 	a.TemplateMu.RLock()
 	tmpl, ok := a.TemplateMap["public_dashboard.html"]
 	a.TemplateMu.RUnlock()
@@ -662,10 +656,17 @@ func (a *App) renderAJAX(w http.ResponseWriter, renderData any) {
 		return
 	}
 
+	meta := make(map[string]interface{}, len(ajaxMetaKeys))
+	for _, k := range ajaxMetaKeys {
+		if v, ok := renderData[k]; ok {
+			meta[k] = v
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(map[string]interface{}{
 		"html": buf.String(),
-		"meta": renderData,
+		"meta": meta,
 	}); err != nil {
 		log.Printf("Error encoding AJAX JSON response: %v", err)
 	}
@@ -881,6 +882,16 @@ type publicDashboardStats struct {
 	epssDist       []int
 }
 
+// validDate returns a YYYY-MM-DD filter value, or "" when it does not parse,
+// so a bad query parameter is ignored instead of failing the SQL cast.
+func validDate(s string) string {
+	s = strings.TrimSpace(s)
+	if _, err := time.Parse(time.DateOnly, s); err != nil {
+		return ""
+	}
+	return s
+}
+
 func (a *App) parsePublicDashboardFilters(r *http.Request) publicDashboardFilters {
 	pageStr := r.URL.Query().Get("page")
 	page, _ := strconv.Atoi(pageStr)
@@ -905,8 +916,8 @@ func (a *App) parsePublicDashboardFilters(r *http.Request) publicDashboardFilter
 	cveIDQuery := strings.TrimSpace(r.URL.Query().Get("cve"))
 	cweQuery := strings.TrimSpace(r.URL.Query().Get("cwe"))
 
-	startDate := strings.TrimSpace(r.URL.Query().Get("start_date"))
-	endDate := strings.TrimSpace(r.URL.Query().Get("end_date"))
+	startDate := validDate(r.URL.Query().Get("start_date"))
+	endDate := validDate(r.URL.Query().Get("end_date"))
 	kevOnly := r.URL.Query().Get("kev") == "true"
 	hasPoC := r.URL.Query().Get("has_poc") == "true"
 	minCvssStr := r.URL.Query().Get("min_cvss")
@@ -1155,10 +1166,8 @@ func (a *App) fetchPublicDashboardCVEs(ctx context.Context, filters publicDashbo
 				castType = ""
 			}
 
+			// Ties are ordered by c.id DESC for both directions (see ORDER BY).
 			tieBreakOp := "<"
-			if sortOrder == "ASC" {
-				tieBreakOp = ">"
-			}
 			var keysetCond strings.Builder
 			keysetCond.WriteString(" AND (")
 			keysetCond.WriteString(sortCol)
@@ -1343,7 +1352,7 @@ func (a *App) tryServePublicDashboardFromCache(w http.ResponseWriter, r *http.Re
 				// renderData is rebuilt from scratch above. Rails have their own Redis
 				// cache and must be attached per-render here, or every cache hit — which
 				// is nearly every request on the default landing page — ships without them.
-				_, loggedIn := a.GetUserID(r)
+				_, loggedIn := a.GetActiveUserID(r)
 				a.attachRailData(r.Context(), renderData, loggedIn)
 				a.RenderTemplate(w, r, "public_dashboard.html", renderData)
 				return true
@@ -1395,7 +1404,7 @@ func (a *App) preparePublicDashboardRenderData(r *http.Request, filters publicDa
 		"Order":           filters.order,
 		"MetaTitle":       "Vulfixx - CVE Tracker",
 		"MetaDescription": "Monitor real-time vulnerability data, CISA KEV listings, and critical security advisories. The ultimate tracker for security professionals.",
-		"Trending":        a.getTrendingCVEs(r),
+		"CanScroll":       metrics.totalItems > filters.page*filters.pageSize,
 		"csrfField":       csrf.TemplateField(r),
 	}
 }
@@ -1458,8 +1467,8 @@ func (a *App) parseDashboardFilters(r *http.Request) dashboardFilters {
 	offset := (page - 1) * pageSize
 
 	searchQuery := strings.TrimSpace(r.URL.Query().Get("q"))
-	startDate := r.URL.Query().Get("start_date")
-	endDate := r.URL.Query().Get("end_date")
+	startDate := validDate(r.URL.Query().Get("start_date"))
+	endDate := validDate(r.URL.Query().Get("end_date"))
 	searchAll := r.URL.Query().Get("all") == "true"
 	statusFilter := r.URL.Query().Get("status")
 	validStatuses := map[string]bool{"active": true, "in_progress": true, "resolved": true, "ignored": true}
@@ -1517,7 +1526,7 @@ func (a *App) buildDashboardWhereClause(filters dashboardFilters, userID int, ac
 				SELECT 1 FROM user_subscriptions us
 				WHERE (us.user_id = $1 OR us.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1))
 				  AND c.cvss_score >= us.min_severity
-				  AND (us.keyword = '' OR c.description ILIKE '%' || REPLACE(REPLACE(REPLACE(us.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\')
+				  AND ` + subscriptionKeywordMatch + `
 			)
 		) `)
 		where.WriteString(" AND (ucs.status IS NULL OR (ucs.status != 'resolved' AND ucs.status != 'ignored')) ")

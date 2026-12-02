@@ -6,6 +6,7 @@ import (
 	"cve-tracker/internal/models"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -359,6 +360,7 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 	})
 
 	t.Run("UpdateSubscriptionHandler_Success", func(t *testing.T) {
+		t.Setenv("SESSION_KEY", "THIS_IS_A_MOCK_SESSION_KEY_32_BY")
 		mock, err := db.SetupTestDB()
 		if err != nil {
 			t.Fatalf("failed to setup mock db: %v", err)
@@ -379,13 +381,12 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 		body, _ := json.Marshal(payload)
 
 		// 1. SELECT user_id FROM user_subscriptions WHERE id = $1 -> returns owner 1
-		mock.ExpectQuery("(?i)SELECT user_id FROM user_subscriptions WHERE id = \\$1").
-			WithArgs(42).
-			WillReturnRows(pgxmock.NewRows([]string{"user_id"}).AddRow(1))
+		expectSubscriptionOwner(mock, 42, 1, false, false, false)
 
-		// 2. UPDATE user_subscriptions
+		// 2. UPDATE user_subscriptions: the generic webhook is encrypted too, and
+		// fields the client did not send are NULL so COALESCE keeps them.
 		mock.ExpectExec("(?i)UPDATE user_subscriptions").
-			WithArgs("updated-keyword", 8.0, "http://example.com/webhook", "", "", true, true, false, false, false, "hourly", "", 42, 1).
+			WithArgs("updated-keyword", 8.0, encryptedWebhookArg{plaintext: "http://example.com/webhook", t: t}, nil, nil, true, true, false, false, false, "hourly", nil, 42, 1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 		// 3. INSERT INTO user_activity_logs
@@ -415,6 +416,117 @@ func stubWebhookDNS(t *testing.T, ip string) {
 	orig := lookupWebhookIP
 	lookupWebhookIP = func(string) ([]net.IP, error) { return []net.IP{net.ParseIP(ip)}, nil }
 	t.Cleanup(func() { lookupWebhookIP = orig })
+}
+
+// expectSubscriptionOwner mocks the update path's ownership lookup, which also
+// reports which webhook URLs are already stored.
+func expectSubscriptionOwner(mock pgxmock.PgxPoolIface, subID, owner int, hasWebhook, hasSlack, hasTeams bool) {
+	mock.ExpectQuery("(?is)SELECT user_id,.*FROM user_subscriptions WHERE id = \\$1").
+		WithArgs(subID).
+		WillReturnRows(pgxmock.NewRows([]string{"user_id", "has_webhook", "has_slack", "has_teams"}).
+			AddRow(owner, hasWebhook, hasSlack, hasTeams))
+}
+
+func postSubscriptionUpdate(t *testing.T, app *App, payload map[string]interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(payload)
+	req, _ := http.NewRequest("POST", "/subscriptions/update", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	setSessionUser(t, app, req, 1, false)
+	rr := httptest.NewRecorder()
+	app.UpdateSubscriptionHandler(rr, req)
+	return rr
+}
+
+// The edit modal does not send webhook URLs or the filter: saving it must keep
+// the stored values instead of wiping them.
+func TestUpdateSubscriptionHandler_KeepsFieldsNotSent(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	expectSubscriptionOwner(mock, 7, 1, true, true, false)
+	mock.ExpectExec("(?is)UPDATE user_subscriptions.*webhook_url = COALESCE\\(\\$3, webhook_url\\).*filter_logic = COALESCE\\(\\$12, filter_logic\\)").
+		WithArgs("kw", 5.0, nil, nil, nil, true, true, true, false, false, "instant", nil, 7, 1).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectExec("INSERT INTO user_activity_logs").
+		WithArgs(1, "subscription_updated", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	rr := postSubscriptionUpdate(t, app, map[string]interface{}{
+		"id": 7, "keyword": "kw", "min_severity": 5.0,
+		"enable_email": true, "enable_webhook": true, "enable_slack": true, "aggregation_mode": "instant",
+	})
+	if !strings.Contains(rr.Body.String(), "updated successfully") {
+		t.Errorf("expected success, got %s", rr.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+// Enabling a channel with no URL sent and none stored must be rejected.
+func TestUpdateSubscriptionHandler_RequiresURLForEnabledChannel(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	expectSubscriptionOwner(mock, 7, 1, false, false, false)
+	rr := postSubscriptionUpdate(t, app, map[string]interface{}{
+		"id": 7, "keyword": "kw", "min_severity": 5.0, "enable_teams": true,
+	})
+	if !strings.Contains(rr.Body.String(), "Teams webhook URL is required") {
+		t.Errorf("expected missing URL rejection, got %s", rr.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+// data-sub must be valid JSON whatever the keyword contains, and must never
+// carry webhook URLs (they are secrets).
+func TestSubscriptionsPage_EditDataIsJSON(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	mock.MatchExpectationsInOrder(false)
+	app := setupTestApp(t, mock)
+
+	keyword := `a"b\c, <d>`
+	mock.ExpectQuery("(?is)SELECT us.id, us.keyword.*FROM user_subscriptions").
+		WithArgs(1).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "keyword", "min_severity", "webhook_url", "slack_webhook_url", "teams_webhook_url", "enable_email", "enable_webhook", "enable_slack", "enable_teams", "enable_browser_push", "aggregation_mode", "filter_logic", "team_id"}).
+			AddRow(3, keyword, 5.0, "https://secret.example/hook", "ENCRYPTED", "", true, true, true, false, false, "daily", "cisa = true", nil))
+	expectBaseQueries(mock, 1)
+
+	req, _ := http.NewRequest("GET", "/subscriptions", nil)
+	setSessionUser(t, app, req, 1, false)
+	rr := httptest.NewRecorder()
+	app.SubscriptionsHandler(rr, req)
+
+	m := regexp.MustCompile(`data-sub="([^"]*)"`).FindStringSubmatch(rr.Body.String())
+	if m == nil {
+		t.Fatalf("data-sub attribute not found")
+	}
+	var got map[string]interface{}
+	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &got); err != nil {
+		t.Fatalf("data-sub is not valid JSON: %v (%s)", err, m[1])
+	}
+	if got["keyword"] != keyword || got["filter_logic"] != "cisa = true" || got["has_webhook"] != true || got["has_teams"] != false {
+		t.Errorf("unexpected data-sub: %v", got)
+	}
+	if strings.Contains(m[1], "secret.example") || strings.Contains(m[1], "ENCRYPTED") {
+		t.Errorf("data-sub leaks webhook URLs: %s", m[1])
+	}
 }
 
 // The update path must apply the same SSRF checks as create, for generic,
@@ -483,4 +595,41 @@ func (e encryptedWebhookArg) Match(v interface{}) bool {
 		return false
 	}
 	return true
+}
+
+// The worker treats "nginx, apache" as two keywords; the dashboard, CSV export
+// and RSS feed must match the same way instead of ILIKE-ing the whole string.
+func TestKeywordMatching_SplitsCommaSeparatedKeywords(t *testing.T) {
+	split := regexp.QuoteMeta("unnest(string_to_array(us.keyword, ','))")
+
+	where, _, _, _, _ := (&App{}).buildDashboardWhereClause(dashboardFilters{}, 1, 0)
+	if !regexp.MustCompile(split).MatchString(where) {
+		t.Errorf("dashboard WHERE does not split keywords: %s", where)
+	}
+
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	// Export: split keywords, team-less status rows only, bounded result.
+	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*ucs.team_id IS NULL.*` + split + `.*LIMIT 10000`).
+		WithArgs(1).
+		WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "cisa_kev", "published_date", "priority"}))
+	req := httptest.NewRequest("GET", "/export", nil)
+	setSessionUser(t, app, req, 1, false)
+	app.ExportCVEsHandler(httptest.NewRecorder(), req)
+
+	mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token").WithArgs("tok").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
+	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*`+split).
+		WithArgs(1, 0.0, "").
+		WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "published_date"}))
+	app.RSSFeedHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/feed?token=tok", nil))
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
 }

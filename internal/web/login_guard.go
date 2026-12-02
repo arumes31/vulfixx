@@ -76,49 +76,63 @@ func totpAccountFailureKey(userID int) string {
 	return fmt.Sprintf("totp_failures:%d", userID)
 }
 
-// failureCount reads a failure counter. A missing key counts as zero; any other
-// Redis error is reported as errAuthStoreUnavailable so callers fail closed.
-func (a *App) failureCount(ctx context.Context, key string) (int, error) {
+// attemptIncrScript increments a counter and starts its window on the first
+// hit in one step, so a key can never be left without a TTL.
+var attemptIncrScript = redis.NewScript(`
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then
+	redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return n
+`)
+
+// attemptRefundScript gives one attempt back without resurrecting an expired
+// key (a plain DECR would recreate it at -1 with no TTL).
+var attemptRefundScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then
+	return redis.call('DECR', KEYS[1])
+end
+return 0
+`)
+
+// reserveAttempts counts this attempt against every key before the slow check
+// runs, so concurrent requests cannot all pass a stale read. It reports limited
+// when any counter is over its limit (limits[i] applies to keys[i]); such an
+// attempt is refunded. Redis errors fail closed with errAuthStoreUnavailable.
+// Keys are incremented one by one (not in one script) so they may live on
+// different Redis Cluster slots.
+func (a *App) reserveAttempts(ctx context.Context, window time.Duration, keys []string, limits []int) (bool, error) {
 	if a.Redis == nil {
-		return 0, nil
+		return false, nil
 	}
-	count, err := a.Redis.Get(ctx, key).Int()
-	if errors.Is(err, redis.Nil) {
-		return 0, nil
-	}
-	if err != nil {
-		log.Printf("Redis error reading %s: %v", key, err) // #nosec G706 -- key is built from hashed/normalized values
-		return 0, errAuthStoreUnavailable
-	}
-	return count, nil
-}
-
-// limitReached reports whether any of the given counters is at or above its
-// limit. limits[i] applies to keys[i].
-func (a *App) limitReached(ctx context.Context, keys []string, limits []int) (bool, error) {
+	limited := false
 	for i, key := range keys {
-		count, err := a.failureCount(ctx, key)
+		n, err := attemptIncrScript.Run(ctx, a.Redis, []string{key}, window.Milliseconds()).Int()
 		if err != nil {
-			return true, err
+			log.Printf("Redis error counting attempt for %s: %v", key, err) // #nosec G706 -- key is built from hashed/normalized values
+			a.refundAttempts(ctx, keys[:i]...)
+			return true, errAuthStoreUnavailable
 		}
-		if count >= limits[i] {
-			return true, nil
+		if n > limits[i] {
+			limited = true
 		}
 	}
-	return false, nil
+	if limited {
+		a.refundAttempts(ctx, keys...)
+	}
+	return limited, nil
 }
 
-func (a *App) recordFailures(ctx context.Context, window time.Duration, keys ...string) {
+// refundAttempts returns attempts reserved by reserveAttempts, e.g. after a
+// correct password, so successes do not eat a shared per-network budget.
+func (a *App) refundAttempts(ctx context.Context, keys ...string) {
 	if a.Redis == nil {
 		return
 	}
-	pipe := a.Redis.Pipeline()
 	for _, key := range keys {
-		pipe.Incr(ctx, key)
-		pipe.Expire(ctx, key, window)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("Redis pipeline error recording failures: %v", err)
+		if err := attemptRefundScript.Run(ctx, a.Redis, []string{key}).Err(); err != nil {
+			log.Printf("Redis error refunding attempt for %s: %v", key, err) // #nosec G706 -- key is built from hashed/normalized values
+		}
 	}
 }
 

@@ -58,6 +58,7 @@ type updateItem struct {
 	cve     models.CVE
 	osvData *osvResponse
 	hasData bool
+	failed  bool // fetch failed: retry in about a day instead of 30
 	changed bool
 }
 
@@ -69,7 +70,7 @@ func (w *Worker) syncOSV(ctx context.Context) {
 		SELECT id, cve_id, vendor, product, affected_products FROM cves
 		WHERE osv_last_updated IS NULL OR osv_last_updated < NOW() - INTERVAL '30 days'
 		ORDER BY osv_last_updated ASC NULLS FIRST
-		LIMIT 200
+		LIMIT 1000
 	`)
 	if err != nil {
 		slog.Error("Worker: [ERROR] Failed to fetch CVEs for OSV sync", "error", err)
@@ -107,12 +108,19 @@ func (w *Worker) syncOSV(ctx context.Context) {
 				default:
 				}
 
+				failed := false
 				osvData, err := w.fetchOSVData(ctx, cve.CVEID)
 				if err != nil {
-					continue
+					if ctx.Err() != nil {
+						return
+					}
+					// Still stamp osv_last_updated (below) so a failing CVE leaves the head of the queue.
+					failed = true
+					slog.Warn("Worker: [SYNC] OSV fetch failed", "cve_id", cve.CVEID, "error", err)
+					osvData = nil
 				}
 
-				item := updateItem{cve: cve, osvData: osvData}
+				item := updateItem{cve: cve, osvData: osvData, failed: failed}
 				if osvData != nil {
 					item.hasData = true
 					// Deep Enrichment: Extract products and versions
@@ -158,7 +166,7 @@ func (w *Worker) syncOSV(ctx context.Context) {
 			batch.Queue("UPDATE cves SET osv_data = $1, osv_last_updated = NOW(), vendor = $2, product = $3, affected_products = $4 WHERE id = $5",
 				dataJSON, item.cve.Vendor, item.cve.Product, item.cve.AffectedProducts, item.cve.ID)
 		} else {
-			batch.Queue("UPDATE cves SET osv_last_updated = NOW() WHERE id = $1", item.cve.ID)
+			batch.Queue(osvStampSQL(item.failed), item.cve.ID)
 		}
 	}
 
@@ -183,7 +191,7 @@ func (w *Worker) syncOSV(ctx context.Context) {
 				_, err = tx.Exec(ctx, "UPDATE cves SET osv_data = $1, osv_last_updated = NOW(), vendor = $2, product = $3, affected_products = $4 WHERE id = $5",
 					dataJSON, item.cve.Vendor, item.cve.Product, item.cve.AffectedProducts, item.cve.ID)
 			} else {
-				_, err = tx.Exec(ctx, "UPDATE cves SET osv_last_updated = NOW() WHERE id = $1", item.cve.ID)
+				_, err = tx.Exec(ctx, osvStampSQL(item.failed), item.cve.ID)
 			}
 			if err == nil {
 				count++
@@ -287,4 +295,14 @@ func enrichCVEWithOSVData(cve *models.CVE, osvData *osvResponse) bool {
 		changed = true
 	}
 	return changed
+}
+
+// osvStampSQL marks a CVE as checked. A failed fetch is stamped 29 days back so
+// the 30-day selection picks it up again in about a day instead of parking it
+// for a month; never-checked (NULL) rows still sort first.
+func osvStampSQL(failed bool) string {
+	if failed {
+		return "UPDATE cves SET osv_last_updated = NOW() - INTERVAL '29 days' WHERE id = $1"
+	}
+	return "UPDATE cves SET osv_last_updated = NOW() WHERE id = $1"
 }

@@ -32,6 +32,12 @@ type ExtractionResponse struct {
 
 var ErrRateLimit = errors.New("llm rate limit exceeded")
 
+// Caps on provider response bodies, so a misbehaving endpoint cannot exhaust memory.
+const (
+	maxErrorBodyBytes    = 1 << 20  // error bodies are only quoted in error messages
+	maxResponseBodyBytes = 32 << 20 // chat completions are a few KB
+)
+
 // defaultGeminiRPM is the free-tier requests-per-minute target used to pace
 // Gemini calls. 15 RPM matches the default model's free-tier limit
 // (gemini-3.1-flash-lite = 15 RPM / 500 RPD). Override via the GEMINI31FLASHLITE_RPM
@@ -547,14 +553,14 @@ func extractWithOllama(ctx context.Context, endpoint, model, description string)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		return nil, fmt.Errorf("ollama returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	var ollamaResp struct {
 		Response string `json:"response"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&ollamaResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&ollamaResp); err != nil {
 		return nil, err
 	}
 
@@ -633,7 +639,7 @@ func extractWithMistral(ctx context.Context, apiKey, model, endpoint, descriptio
 			defer resp.Body.Close()
 
 			if resp.StatusCode == 403 || resp.StatusCode == 429 {
-				body, _ := io.ReadAll(resp.Body)
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 				if strings.Contains(string(body), "parallel") || strings.Contains(string(body), "rate") || strings.Contains(string(body), "limit") {
 					// Reset request body for retry if possible (re-create request)
 					req, _ = http.NewRequestWithContext(ctx, "POST", endpoint+"/chat/completions", bytes.NewBuffer(jsonData))
@@ -645,7 +651,7 @@ func extractWithMistral(ctx context.Context, apiKey, model, endpoint, descriptio
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				body, _ := io.ReadAll(resp.Body)
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 				return nil, fmt.Errorf("mistral api error (status %d): %s", resp.StatusCode, string(body)), false
 			}
 
@@ -657,7 +663,7 @@ func extractWithMistral(ctx context.Context, apiKey, model, endpoint, descriptio
 				} `json:"choices"`
 			}
 
-			if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+			if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&chatResp); err != nil {
 				return nil, err, false
 			}
 
@@ -736,7 +742,7 @@ func extractWithOpenAI(ctx context.Context, apiKey, model, endpoint, description
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		return nil, fmt.Errorf("openai api error (status %d): %s", resp.StatusCode, string(body))
 	}
 
@@ -748,7 +754,7 @@ func extractWithOpenAI(ctx context.Context, apiKey, model, endpoint, description
 		} `json:"choices"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&chatResp); err != nil {
 		return nil, err
 	}
 

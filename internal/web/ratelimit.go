@@ -1,10 +1,10 @@
 package web
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
 	"github.com/ulule/limiter/v3"
 	"github.com/ulule/limiter/v3/drivers/store/memory"
 	limiter_redis "github.com/ulule/limiter/v3/drivers/store/redis"
@@ -26,20 +26,21 @@ func (a *App) getLimiter() *limiter.Limiter {
 	}
 
 	var store limiter.Store
-	var err error
-
 	if a.Redis != nil {
-		if client, ok := a.Redis.(*goredis.Client); ok {
+		// Single-node, sentinel and cluster clients all satisfy the store's interface.
+		if client, ok := a.Redis.(limiter_redis.Client); ok {
+			var err error
 			store, err = limiter_redis.NewStoreWithOptions(client, limiter.StoreOptions{
 				Prefix: "vulfixx_rate_limit:",
 			})
 			if err != nil {
-				store = memory.NewStore()
+				slog.Warn("Rate limiter falling back to per-process memory store: Redis store init failed", "error", err)
 			}
 		} else {
-			store = memory.NewStore()
+			slog.Warn("Rate limiter falling back to per-process memory store: Redis client type not supported")
 		}
-	} else {
+	}
+	if store == nil {
 		store = memory.NewStore()
 	}
 

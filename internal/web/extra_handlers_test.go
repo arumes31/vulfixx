@@ -25,7 +25,7 @@ func TestAlertHistoryHandler(t *testing.T) {
 	setSessionUser(t, app, req, 1, false)
 
 	// Main alert history query
-	mock.ExpectQuery("(?i)SELECT ah\\.sent_at, c\\.cve_id, c\\.description, c\\.cvss_score FROM alert_history ah JOIN cves c ON ah\\.cve_id = c\\.id WHERE ah\\.user_id = \\$1 ORDER BY ah\\.sent_at DESC LIMIT 100").
+	mock.ExpectQuery("(?i)SELECT ah\\.sent_at, c\\.cve_id, c\\.description, c\\.cvss_score FROM alert_history ah JOIN cves c ON ah\\.cve_id = c\\.id WHERE ah\\.user_id = \\$1 AND ah\\.status = 'sent' ORDER BY ah\\.sent_at DESC LIMIT 100").
 		WithArgs(1).
 		WillReturnRows(mock.NewRows([]string{"sent_at", "cve_id", "description", "cvss_score"}))
 
@@ -118,32 +118,6 @@ func TestUpdateCVEStatusHandler(t *testing.T) {
 			},
 			expectedStatus: http.StatusForbidden,
 			expectedJSON:   "Forbidden",
-		},
-		{
-			name:   "OptimisticLockConflict",
-			method: "POST",
-			userID: 1,
-			body:   `{"cve_id": 10, "status": "resolved", "version": 2}`,
-			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("UPDATE cves SET version").
-					WithArgs(10, 2).
-					WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-			},
-			expectedStatus: http.StatusConflict,
-			expectedJSON:   "Conflict",
-		},
-		{
-			name:   "OptimisticLockDBError",
-			method: "POST",
-			userID: 1,
-			body:   `{"cve_id": 10, "status": "resolved", "version": 2}`,
-			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("UPDATE cves SET version").
-					WithArgs(10, 2).
-					WillReturnError(errors.New("lock db fail"))
-			},
-			expectedStatus: http.StatusInternalServerError,
-			expectedJSON:   "Internal server error",
 		},
 		{
 			name:   "Success_Active_NoTeam",
@@ -329,32 +303,6 @@ func TestUpdateCVENoteHandler_Detailed(t *testing.T) {
 			},
 			expectedStatus: http.StatusForbidden,
 			expectedJSON:   "Forbidden",
-		},
-		{
-			name:   "OptimisticLockConflict",
-			method: "POST",
-			userID: 1,
-			body:   `{"cve_id": 10, "notes": "test note", "version": 2}`,
-			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("UPDATE cves SET version").
-					WithArgs(10, 2).
-					WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-			},
-			expectedStatus: http.StatusConflict,
-			expectedJSON:   "Conflict",
-		},
-		{
-			name:   "OptimisticLockDBError",
-			method: "POST",
-			userID: 1,
-			body:   `{"cve_id": 10, "notes": "test note", "version": 2}`,
-			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("UPDATE cves SET version").
-					WithArgs(10, 2).
-					WillReturnError(errors.New("lock fail"))
-			},
-			expectedStatus: http.StatusInternalServerError,
-			expectedJSON:   "Internal server error",
 		},
 		{
 			name:   "SuccessNoTeam",

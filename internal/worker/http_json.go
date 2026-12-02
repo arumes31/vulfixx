@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
+
+// maxHTTPBodyBytes caps API response bodies decoded in memory. The largest are
+// NVD pages of 50 CVEs (well under 1 MiB); the CISA KEV feed has its own 50 MiB cap.
+const maxHTTPBodyBytes = 32 << 20
 
 // FetchJSON is a helper function that performs an HTTP GET request to the given URL,
 // sets the User-Agent header, executes the request using the provided HTTP client,
@@ -25,7 +30,7 @@ func FetchJSON(ctx context.Context, client HTTPClient, url string, target interf
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusOK && target != nil {
-		if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(target); err != nil {
 			return resp.StatusCode, fmt.Errorf("failed to decode JSON response: %w", err)
 		}
 	}

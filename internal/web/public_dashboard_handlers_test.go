@@ -148,15 +148,7 @@ func TestPublicDashboardHandler_AJAX(t *testing.T) {
 		WithArgs([]int{301}).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(301, false))
 
-	// 3. Trending CVEs
-	mock.ExpectQuery("SELECT c.id, c.cve_id.*FROM cves c").
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products",
-		}).AddRow(302, "CVE-2024-0002", "Trending", 9.6, "V", true,
-			time.Now(), time.Now(), "active", []string{}, 0.1, "CWE-2", "B", 1, 0, "", []byte("{}"), "V", "P", []byte("[]")))
+	// No trending query: AJAX responses never show the trending marquee.
 
 	rr := httptest.NewRecorder()
 	app.PublicDashboardHandler(rr, req)
@@ -169,8 +161,97 @@ func TestPublicDashboardHandler_AJAX(t *testing.T) {
 		t.Errorf("expected JSON content type, got %s", rr.Header().Get("Content-Type"))
 	}
 
+	// A filter refresh (page 1) still needs the summary and chart data.
+	meta := ajaxMeta(t, rr)
+	for _, k := range []string{"Page", "TotalPages", "Total", "SeverityCounts", "TopCWEs", "EPSSDist"} {
+		if _, ok := meta[k]; !ok {
+			t.Errorf("meta missing %s", k)
+		}
+	}
+	for _, k := range []string{"Trending", "CVEs"} {
+		if _, ok := meta[k]; ok {
+			t.Errorf("meta must not carry %s", k)
+		}
+	}
+
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+func ajaxMeta(t *testing.T, rr *httptest.ResponseRecorder) map[string]interface{} {
+	t.Helper()
+	var resp struct {
+		Meta map[string]interface{} `json:"meta"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid AJAX JSON: %v", err)
+	}
+	return resp.Meta
+}
+
+// Infinite-scroll requests only need the next rows and paging info: the
+// stats/CWE aggregates must not run and the meta stays small.
+func TestPublicDashboardHandler_AJAXScrollSkipsAggregates(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	req, _ := http.NewRequest("GET", "/public?q=x&page=2&ajax=true", nil)
+	mock.ExpectQuery("SELECT.*COUNT.*total_cves").WithArgs("%x%").
+		WillReturnRows(pgxmock.NewRows([]string{"total", "kev", "crit"}).AddRow(45, 0, 0))
+	mock.ExpectQuery("SELECT c.id, c.cve_id").WithArgs("%x%", 20, 20).
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
+
+	rr := httptest.NewRecorder()
+	app.PublicDashboardHandler(rr, req)
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+	meta := ajaxMeta(t, rr)
+	if len(meta) != 3 || meta["Page"] != 2.0 || meta["TotalPages"] != 3.0 || meta["CanScroll"] != true {
+		t.Errorf("expected only Page/TotalPages/CanScroll, got %v", meta)
+	}
+}
+
+// ORDER BY always breaks ties with c.id DESC, so the keyset tie-break must be
+// "id <" for ascending sorts too, or the next page repeats or skips rows.
+func TestFetchPublicDashboardCVEs_AscendingCursorTieBreak(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+
+	mock.ExpectQuery(`c\.cvss_score > \$1::numeric OR \(c\.cvss_score = \$2::numeric AND c\.id < \$3\)\).*ORDER BY c\.cvss_score ASC NULLS LAST, c\.id DESC`).
+		WithArgs("5.0", "5.0", 42, 20, 0).
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
+
+	filters := publicDashboardFilters{sort: "severity", order: "asc", cursorStr: "5.0", cursorIDStr: "42", pageSize: 20}
+	if _, err := app.fetchPublicDashboardCVEs(context.Background(), filters, " WHERE (1=1) ", nil, 1); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+// Invalid dates used to be passed to Postgres as timestamptz and fail the
+// whole page with a 500; they are now dropped.
+func TestDashboardFilters_DropInvalidDates(t *testing.T) {
+	app := &App{}
+	req := httptest.NewRequest("GET", "/dashboard?start_date=foo&end_date=2024-02-01", nil)
+	if f := app.parseDashboardFilters(req); f.startDate != "" || f.endDate != "2024-02-01" {
+		t.Errorf("dashboard: got start=%q end=%q", f.startDate, f.endDate)
+	}
+	req = httptest.NewRequest("GET", "/?start_date=2024-01-01&end_date=2024-13-40", nil)
+	if f := app.parsePublicDashboardFilters(req); f.startDate != "2024-01-01" || f.endDate != "" {
+		t.Errorf("public: got start=%q end=%q", f.startDate, f.endDate)
 	}
 }
 

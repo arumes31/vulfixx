@@ -106,7 +106,7 @@ func (a *App) ValidateCSRF(r *http.Request) bool {
 
 func (a *App) AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := a.GetUserID(r)
+		userID, ok := a.GetActiveUserID(r)
 		if !ok {
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
@@ -161,7 +161,7 @@ func (a *App) AuthMiddleware(next http.Handler) http.Handler {
 
 func (a *App) AdminMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := a.GetUserID(r)
+		userID, ok := a.GetActiveUserID(r)
 		if !ok {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -248,7 +248,7 @@ func (a *App) IndexHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, ok := a.GetUserID(r)
+	_, ok := a.GetActiveUserID(r)
 	if ok {
 		http.Redirect(w, r, "/dashboard", http.StatusFound)
 		return
@@ -287,7 +287,24 @@ func (a *App) RenderTemplate(w http.ResponseWriter, r *http.Request, name string
 		}
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
+	var onboardingCompleted bool
+	if ok && userID > 0 {
+		err := a.Pool.QueryRow(r.Context(), "SELECT onboarding_completed FROM users WHERE id = $1", userID).Scan(&onboardingCompleted)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The account was deleted: drop the stale session and render logged out.
+			if session, sErr := a.SessionStore.Get(r, "vulfixx-session"); sErr == nil {
+				delete(session.Values, "user_id")
+				delete(session.Values, "is_admin")
+				_ = session.Save(r, w)
+			}
+			ok = false
+		} else if err != nil {
+			slog.Error("RenderTemplate onboarding query failed", "user_id", userID, "error", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
 	renderData["UserLoggedIn"] = ok
 	if ok && userID > 0 {
 		// Prevent caching of authenticated pages
@@ -295,15 +312,6 @@ func (a *App) RenderTemplate(w http.ResponseWriter, r *http.Request, name string
 		w.Header().Set("Pragma", "no-cache")
 		renderData["UserID"] = userID
 		renderData["IsAdmin"] = a.IsAdmin(r)
-
-		// Onboarding status
-		var onboardingCompleted bool
-		err := a.Pool.QueryRow(r.Context(), "SELECT onboarding_completed FROM users WHERE id = $1", userID).Scan(&onboardingCompleted)
-		if err != nil {
-			slog.Error("RenderTemplate onboarding query failed", "user_id", userID, "error", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
 		renderData["OnboardingCompleted"] = onboardingCompleted
 
 		// Fetch user's subscription count

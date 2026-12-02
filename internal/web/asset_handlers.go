@@ -9,7 +9,7 @@ import (
 )
 
 func (a *App) AssetsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -128,7 +128,7 @@ func (a *App) DeleteAssetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return

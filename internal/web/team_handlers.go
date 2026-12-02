@@ -25,7 +25,7 @@ func generateInviteCode() (string, error) {
 }
 
 func (a *App) TeamsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -76,7 +76,7 @@ func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -138,7 +138,7 @@ func (a *App) JoinTeamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -176,7 +176,7 @@ func (a *App) LeaveTeamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -248,7 +248,7 @@ func (a *App) SwitchTeamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return

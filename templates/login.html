@@ -30,6 +30,14 @@
                     <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mark_email_unread</span>
                     <span>Your email <strong class="text-white">{{.UnverifiedEmail}}</strong> hasn't been verified yet. Verify it from the link in your inbox to access your dashboard.</span>
                 </div>
+                <div class="flex gap-3 items-center mb-3">
+                    <button id="resend-captcha-refresh" type="button" aria-label="Refresh captcha" title="Refresh captcha" class="h-[44px] min-w-[120px] rounded-xl bg-slate-900/80 border border-white/5 overflow-hidden">
+                        <img id="resend-captcha-img" src="/captcha" alt="Captcha image showing math challenge" class="h-full w-full object-contain">
+                    </button>
+                    <label for="resend-captcha" class="sr-only">Captcha answer</label>
+                    <input id="resend-captcha" type="text" inputmode="numeric" pattern="\d*" placeholder="Result"
+                           class="flex-1 min-w-0 bg-white/5 border border-white/10 px-3 py-2.5 rounded-xl text-white text-center font-bold tracking-widest focus:outline-none focus:border-amber-400">
+                </div>
                 <button id="resend-btn" type="button" class="w-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-label font-bold tracking-widest uppercase py-3 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed">
                     Resend verification email
                 </button>
@@ -107,12 +115,26 @@
         if (!timerId) timerId = setInterval(tick, 1000);
     }
 
+    const captchaInput = document.getElementById('resend-captcha');
+    const captchaImg = document.getElementById('resend-captcha-img');
+    function refreshCaptcha() {
+        if (captchaImg) captchaImg.src = '/captcha?t=' + Date.now();
+        if (captchaInput) captchaInput.value = '';
+    }
+    document.getElementById('resend-captcha-refresh')?.addEventListener('click', refreshCaptcha);
+
     async function resend() {
+        if (!captchaInput || !captchaInput.value.trim()) {
+            if (statusEl) statusEl.textContent = 'Please solve the captcha first.';
+            captchaInput?.focus();
+            return;
+        }
         btn.disabled = true;
         const token = csrfToken();
         try {
             const params = new URLSearchParams();
             params.append('email', email);
+            params.append('captcha', captchaInput.value.trim());
             params.append('gorilla.csrf.Token', token);
             const resp = await fetch('/resend-verification-inline', {
                 method: 'POST',
@@ -123,10 +145,19 @@
                 },
                 body: params.toString()
             });
-            let msg = 'If this email is registered and unverified, a new verification link has been sent.';
-            try { const data = await resp.json(); if (data && data.message) msg = data.message; } catch (e) {}
+            let data = null;
+            try { data = await resp.json(); } catch (e) {}
+            // Each captcha answer is single-use, so always load a fresh one.
+            refreshCaptcha();
+            if (data && data.success === false) {
+                if (statusEl) statusEl.textContent = data.error || 'Invalid captcha answer';
+                btn.disabled = false;
+                return;
+            }
+            const msg = (data && data.message) || 'If this email is registered and unverified, a new verification link has been sent.';
             if (statusEl) statusEl.textContent = msg;
         } catch (e) {
+            refreshCaptcha();
             if (statusEl) statusEl.textContent = 'Could not resend right now. Please try again later.';
         }
         // Apply (and persist) the GUI cooldown regardless of outcome so a page

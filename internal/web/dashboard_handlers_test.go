@@ -506,9 +506,10 @@ func TestRenderAJAX(t *testing.T) {
 			setup: func(a *App) {
 				// templates are loaded in setupTestApp
 			},
-			renderData: map[string]interface{}{"Key": "Value"},
+			// Only allowlisted keys reach meta.
+			renderData: map[string]interface{}{"Page": 2, "Key": "Value"},
 			wantStatus: http.StatusOK,
-			wantBody:   `{"html":"","meta":{"Key":"Value"}}`,
+			wantBody:   `{"html":"","meta":{"Page":2}}`,
 		},
 		{
 			name: "Template not found",
@@ -555,7 +556,7 @@ func TestRenderAJAX(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK {
 				body := rr.Body.String()
-				if !strings.Contains(body, `"html":`) || !strings.Contains(body, `"meta":{"Key":"Value"}`) {
+				if !strings.Contains(body, `"html":`) || !strings.Contains(body, `"meta":{"Page":2}`) {
 					t.Errorf("renderAJAX() body = %v, want to contain %v", body, tt.wantBody)
 				}
 			} else {

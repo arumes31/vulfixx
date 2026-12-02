@@ -12,7 +12,7 @@ import (
 )
 
 func (a *App) ActivityLogHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -53,7 +53,7 @@ func (a *App) ActivityLogHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) ExportActivityLogHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -114,7 +114,7 @@ func (a *App) ExportActivityLogHandler(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {string} string "SSE Event Stream"
 // @Router /api/activity/stream [get]
 func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return

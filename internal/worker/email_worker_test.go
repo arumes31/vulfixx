@@ -3,125 +3,48 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"net/http"
+	"errors"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/alicebob/miniredis/v2"
-	"github.com/pashagolub/pgxmock/v5"
-	"github.com/redis/go-redis/v9"
+	"github.com/hibiken/asynq"
 )
 
-func TestWorker_emailWorker_Coverage(t *testing.T) {
-	mock, err := pgxmock.NewPool()
-	if err != nil {
-		t.Fatalf("failed to create mock pool: %v", err)
-	}
-	defer mock.Close()
-	mock.MatchExpectationsInOrder(false)
-
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatalf("failed to start miniredis: %v", err)
-	}
-	defer mr.Close()
-
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-
-	w := NewWorker(mock, rdb, &EmailSenderMock{}, http.DefaultClient)
-
-	t.Run("startEmailRetryPoller", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		w.startEmailRetryPoller(ctx)
-	})
-
-	t.Run("pollDelayedQueue", func(t *testing.T) {
-		now := float64(time.Now().UnixMilli())
-		if err := rdb.ZAdd(context.Background(), "email_verification_delayed", redis.Z{Score: now - 1000, Member: "test_item"}).Err(); err != nil {
-			t.Fatalf("ZAdd failed: %v", err)
-		}
-
-		w.pollDelayedQueue(context.Background(), "email_verification_delayed", "email_verification_queue")
-
-		// Check if it was moved
-		count, err := rdb.LLen(context.Background(), "email_verification_queue").Result()
-		if err != nil {
-			t.Fatalf("LLen failed: %v", err)
-		}
-		if count != 1 {
-			t.Errorf("expected 1 item in queue, got %d", count)
-		}
-	})
-}
-
-func TestEmailWorker_Queues(t *testing.T) {
-	mr, err := miniredis.Run()
-	if err != nil {
-		t.Fatalf("miniredis.Run failed: %v", err)
-	}
-	defer mr.Close()
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer func() { _ = rdb.Close() }()
-
+func TestEmailTaskHandlers(t *testing.T) {
 	t.Run("EmailVerification_SuccessAndFailure", func(t *testing.T) {
 		mockMailer := &EmailSenderMockV2{}
-		w := &Worker{
-			Redis:  rdb,
-			Mailer: mockMailer,
-		}
-
-		// Success case
+		w := &Worker{Mailer: mockMailer}
 		payload, _ := json.Marshal(map[string]string{"email": "test@example.com", "token": "tok123"})
-		rdb.LPush(context.Background(), "email_verification_queue", payload)
+		task := asynq.NewTask("task:email_verification", payload)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-
-		w.processEmailVerification(ctx)
-
+		if err := w.handleEmailVerificationTask(context.Background(), task); err != nil {
+			t.Fatalf("expected success, got %v", err)
+		}
 		if mockMailer.Count() == 0 {
 			t.Errorf("expected email to be sent")
 		}
 
-		// Failure case
-		mockMailer.Err = fmt.Errorf("mail error")
-		rdb.LPush(context.Background(), "email_verification_queue", payload)
-
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel2()
-		w.processEmailVerification(ctx2)
-
-		args := redis.ZRangeArgs{Key: "email_verification_delayed", ByScore: true, Start: "-inf", Stop: "+inf"}
-		items, _ := rdb.ZRangeArgs(context.Background(), args).Result()
-		if len(items) == 0 {
-			t.Errorf("expected item to be re-enqueued on failure")
+		// A send failure is returned so asynq retries the task.
+		mockMailer.Err = errors.New("mail error")
+		err := w.handleEmailVerificationTask(context.Background(), task)
+		if err == nil || errors.Is(err, asynq.SkipRetry) {
+			t.Errorf("expected retryable error on send failure, got %v", err)
 		}
 	})
 
 	t.Run("EmailChange_Success", func(t *testing.T) {
 		mockMailer := &EmailSenderMockV2{}
-		w := &Worker{
-			Redis:  rdb,
-			Mailer: mockMailer,
-		}
-
+		w := &Worker{Mailer: mockMailer}
 		payload, _ := json.Marshal(map[string]string{
 			"old_email": "test_old@example.com",
 			"old_token": "tok_old",
 			"new_email": "test_new@example.com",
 			"new_token": "tok_new",
 		})
-		rdb.LPush(context.Background(), "email_change_queue", payload)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-
-		w.processEmailChange(ctx)
-
+		if err := w.handleEmailChangeTask(context.Background(), asynq.NewTask("task:email_change", payload)); err != nil {
+			t.Fatalf("expected success, got %v", err)
+		}
 		if mockMailer.Count() != 2 {
 			t.Errorf("expected 2 emails to be sent, got %d", mockMailer.Count())
 		}
