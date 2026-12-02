@@ -17,6 +17,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -430,10 +431,23 @@ func TestWorker_notifyIfNewWithCache(t *testing.T) {
 	t.Run("flood_protection", func(t *testing.T) {
 		cve := &models.CVE{ID: 3, CVEID: "CVE-TEST-3"}
 		rdb.Set(ctx, floodKey, 50, 0) // Incr makes it 51
+		mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, cve.ID).WillReturnError(pgx.ErrNoRows)
 
 		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
 		if got || err != nil {
 			t.Errorf("got (%v, %v), want (false, nil)", got, err)
+		}
+	})
+
+	t.Run("flood_protection_retries_pending_claim", func(t *testing.T) {
+		cve := &models.CVE{ID: 30, CVEID: "CVE-TEST-30"}
+		rdb.Set(ctx, floodKey, 50, 0)
+		mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, cve.ID).
+			WillReturnRows(pgxmock.NewRows([]string{"status"}).AddRow("pending"))
+
+		got, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, email, assetName, nil)
+		if got || err == nil {
+			t.Errorf("got (%v, %v), want (false, error) so the claimed alert is retried", got, err)
 		}
 	})
 

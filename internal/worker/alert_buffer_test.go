@@ -516,3 +516,31 @@ func TestRestrictChannels_KeepsDisabledChannelsOff(t *testing.T) {
 		t.Fatalf("got email=%v slack=%v, want email on and the disabled slack off", got.EnableEmail, got.EnableSlack)
 	}
 }
+
+// A flush archived after its last retry still holds the window's task id; a new
+// schedule for that window must run it again instead of treating it as pending.
+func TestScheduleBufferFlush_RunsArchivedTask(t *testing.T) {
+	fixed := useFixedClock(t)
+	e := newBufferEnv(t)
+	w := &Worker{Redis: e.rdb, AsynqClient: e.client}
+	ctx := context.Background()
+	at := fixed.Add(time.Hour)
+	p := flushPayload{UserID: 1, Mode: "hourly", WindowEnd: at.Unix()}
+
+	if err := w.scheduleBufferFlush(ctx, p, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.inspector.ArchiveTask("default", p.taskID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scheduleBufferFlush(ctx, p, at); err != nil {
+		t.Fatal(err)
+	}
+	info, err := e.inspector.GetTaskInfo("default", p.taskID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.State != asynq.TaskStatePending {
+		t.Fatalf("task state = %v, want pending", info.State)
+	}
+}

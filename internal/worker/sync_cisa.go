@@ -91,6 +91,14 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 	total := len(kevResp.Vulnerabilities)
 	slog.Info("Worker: [SYNC] Updating CISA KEV records...", "count", total)
 
+	// Newly listed = added by CISA in the last 30 days, or since a week before the
+	// last successful sync if that is longer ago (an outage must not lose additions).
+	cutoff := time.Now().AddDate(0, 0, -30)
+	var lastSync time.Time
+	if err := w.Pool.QueryRow(ctx, "SELECT last_run FROM worker_sync_stats WHERE task_name = 'cisa_kev_sync'").Scan(&lastSync); err == nil && lastSync.AddDate(0, 0, -7).Before(cutoff) {
+		cutoff = lastSync.AddDate(0, 0, -7)
+	}
+
 	tx, err := w.Pool.Begin(ctx)
 	if err != nil {
 		slog.Error("Worker: [ERROR] Failed to start KEV transaction", "error", err)
@@ -177,13 +185,11 @@ func (w *Worker) fetchFromCISAKEV(ctx context.Context) {
 			}
 		}
 	}
-	// Newly added = in KEV, alert not yet enqueued, and listed by CISA in the last
-	// 30 days: rows inserted by an NVD backfill also flip to KEV and must not alert
-	// on old CVEs. kev_alert_enqueued_at is set only once the queue took the job, so
-	// a failed enqueue is retried by the next sync.
-	// shortcut: KEV additions made during a sync outage longer than 30 days are not alerted.
+	// Newly added = in KEV, alert not yet enqueued, and listed by CISA after the
+	// cutoff (see above): rows inserted by an NVD backfill also flip to KEV and must
+	// not alert on old CVEs. kev_alert_enqueued_at is set only once the queue took
+	// the job, so a failed enqueue is retried by the next sync.
 	var recentlyListed []string
-	cutoff := time.Now().AddDate(0, 0, -30)
 	for _, v := range kevResp.Vulnerabilities {
 		if added, err := time.Parse("2006-01-02", v.DateAdded); err == nil && added.After(cutoff) {
 			recentlyListed = append(recentlyListed, v.CVEID)

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -51,6 +52,7 @@ func TestWorker_FloodProtection(t *testing.T) {
 
 	// A different CVE, so only the flood limit (not the history claim) can stop it.
 	other := &models.CVE{ID: 2, CVEID: "CVE-2024-0002", CVSSScore: 7.0}
+	mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, other.ID).WillReturnError(pgx.ErrNoRows)
 	if ok, err := w.notifyIfNewWithCache(ctx, userID, other, sub, "test@example.com", "", nil); ok || err != nil {
 		t.Errorf("notify = (%v, %v), want (false, nil) from flood protection", ok, err)
 	}

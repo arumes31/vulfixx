@@ -125,8 +125,10 @@ func (w *Worker) bufferAlert(ctx context.Context, userID int, cve *models.CVE, s
 		// Rollback the pushed alert
 		removed, rErr := w.Redis.LRem(ctx, key, 1, blob).Result()
 		if rErr != nil {
-			log.Printf("Error rolling back pushed alert for %s: %v", key, rErr)
-			return false
+			// The alert may still be buffered; keep the claim so a retry cannot buffer
+			// it twice. The next flush of this buffer or the startup recovery sends it.
+			log.Printf("Error rolling back pushed alert for %s, leaving it buffered: %v", key, rErr)
+			return true
 		}
 		// Nothing removed: a running flush already took the alert and delivers it.
 		return removed == 0
@@ -146,12 +148,36 @@ func (w *Worker) scheduleBufferFlush(ctx context.Context, p flushPayload, proces
 	if err != nil {
 		return err
 	}
-	_, err = w.AsynqClient.EnqueueContext(ctx, asynq.NewTask(flushAlertBufferTask, payload),
-		asynq.ProcessAt(processAt), asynq.TaskID(p.taskID()), asynq.MaxRetry(10))
-	if errors.Is(err, asynq.ErrTaskIDConflict) {
-		return nil // already scheduled for this window
+	enqueue := func() error {
+		_, err := w.AsynqClient.EnqueueContext(ctx, asynq.NewTask(flushAlertBufferTask, payload),
+			asynq.ProcessAt(processAt), asynq.TaskID(p.taskID()), asynq.MaxRetry(10))
+		return err
 	}
-	return err
+	err = enqueue()
+	if !errors.Is(err, asynq.ErrTaskIDConflict) {
+		return err
+	}
+	// Already scheduled for this window, unless that task was archived after its
+	// last retry: its id would then block the batch forever, so run it again.
+	uc, ok := w.Redis.(redis.UniversalClient)
+	if !ok {
+		return nil
+	}
+	insp := asynq.NewInspectorFromRedisClient(uc)
+	info, err := insp.GetTaskInfo("default", p.taskID())
+	switch {
+	case errors.Is(err, asynq.ErrTaskNotFound):
+		// Finished between the two calls: schedule a fresh one for what is left.
+		if err := enqueue(); err != nil && !errors.Is(err, asynq.ErrTaskIDConflict) {
+			return err
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspect alert flush task %s: %w", p.taskID(), err)
+	case info.State == asynq.TaskStateArchived:
+		return insp.RunTask("default", p.taskID())
+	}
+	return nil
 }
 
 func (w *Worker) handleFlushAlertBufferTask(ctx context.Context, t *asynq.Task) error {

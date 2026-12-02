@@ -171,6 +171,7 @@ func TestWorkerSync_CISA(t *testing.T) {
 	w := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, http.DefaultClient)
 
 	t.Run("Success", func(t *testing.T) {
+		dateAdded := time.Now().Format("2006-01-02")
 		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			resp := CISAKEVResponse{
 				Vulnerabilities: []struct {
@@ -184,7 +185,7 @@ func TestWorkerSync_CISA(t *testing.T) {
 					VendorProject              string `json:"vendorProject"`
 					Product                    string `json:"product"`
 				}{
-					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: time.Now().Format("2006-01-02"), ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
+					{CVEID: "CVE-2023-1111", VulnerabilityName: "Test Vuln", DateAdded: dateAdded, ShortDescription: "Test desc", RequiredAction: "Apply updates", DueDate: "2023-06-01", KnownRansomwareCampaignUse: "Known", VendorProject: "TestVendor", Product: "TestProduct"},
 				},
 			}
 			_ = json.NewEncoder(rw).Encode(resp)
@@ -195,7 +196,9 @@ func TestWorkerSync_CISA(t *testing.T) {
 		defaultCISAKEVURL = ts.URL
 		defer func() { defaultCISAKEVURL = oldURL }()
 
+		lastSync := time.Now().Add(-24 * time.Hour)
 		expectKEVUpdates := func(firstSync bool) {
+			mock.ExpectQuery("SELECT last_run FROM worker_sync_stats").WillReturnRows(pgxmock.NewRows([]string{"last_run"}).AddRow(lastSync))
 			mock.ExpectBegin()
 			mock.ExpectQuery("SELECT NOT EXISTS .SELECT 1 FROM cves WHERE cisa_kev = true.").
 				WillReturnRows(pgxmock.NewRows([]string{"not_exists"}).AddRow(firstSync))
@@ -264,6 +267,27 @@ func TestWorkerSync_CISA(t *testing.T) {
 		}
 		if tasks, _ := inspector.ListPendingTasks("default"); len(tasks) != 1 {
 			t.Errorf("alert jobs enqueued = %d, want 1", len(tasks))
+		}
+
+		// Listed 45 days ago: outside the 30-day window after a recent sync...
+		dateAdded = time.Now().AddDate(0, 0, -45).Format("2006-01-02")
+		expectKEVUpdates(false)
+		mock.ExpectCommit()
+		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		w.fetchFromCISAKEV(context.Background())
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations for an old listing: %v", err)
+		}
+
+		// ...but alerted when the last successful sync was 60 days ago (an outage).
+		lastSync = time.Now().AddDate(0, 0, -60)
+		expectNewEntry()
+		mock.ExpectExec("UPDATE cves SET kev_alert_enqueued_at = NOW.. WHERE id = ANY").WithArgs([]int{5}).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("cisa_kev_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		w.fetchFromCISAKEV(context.Background())
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations after an outage: %v", err)
 		}
 	})
 

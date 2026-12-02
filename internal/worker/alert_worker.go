@@ -475,6 +475,12 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		if count == 51 {
 			slog.Warn("Flood Protection: Throttling alerts for user", "user_id", userID)
 		}
+		// A pending claim left by a dead worker is an alert already admitted: keep
+		// retrying it until the hour passes instead of dropping it.
+		var status string
+		if err := w.Pool.QueryRow(ctx, "SELECT status FROM alert_history WHERE user_id = $1 AND cve_id = $2", userID, cve.ID).Scan(&status); err == nil && status == "pending" {
+			return false, fmt.Errorf("alert for user %d, %s is claimed but throttled; retrying", userID, cve.CVEID)
+		}
 		return false, nil
 	}
 
