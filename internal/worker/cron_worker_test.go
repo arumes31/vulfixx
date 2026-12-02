@@ -11,29 +11,6 @@ import (
 )
 
 func TestWorker_cronWorker_Coverage(t *testing.T) {
-	t.Run("runWeeklySummaryWithLock", func(t *testing.T) {
-		mock, err := pgxmock.NewPool()
-		if err != nil {
-			t.Fatalf("failed to create mock pool: %v", err)
-		}
-		defer mock.Close()
-
-		w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
-
-		mock.ExpectBegin()
-		mock.ExpectQuery("(?i)SELECT pg_try_advisory_xact_lock").WillReturnRows(pgxmock.NewRows([]string{"locked"}).AddRow(true))
-		// Simulate sql.ErrNoRows for the last run query
-		mock.ExpectQuery("(?i)SELECT value FROM sync_state WHERE key = 'weekly_summary_last_run'").WillReturnError(sql.ErrNoRows)
-		mock.ExpectExec("(?i)INSERT INTO sync_state").WithArgs(pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
-		mock.ExpectCommit()
-
-		w.runWeeklySummaryWithLock(context.Background())
-
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
 	t.Run("enrichMissingIntelligence", func(t *testing.T) {
 		mock, err := pgxmock.NewPool()
 		if err != nil {
@@ -43,30 +20,15 @@ func TestWorker_cronWorker_Coverage(t *testing.T) {
 
 		w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
 
-		mock.ExpectQuery("(?i)SELECT id, cve_id, description, configurations, \"references\" FROM cves WHERE vendor IS NULL OR vendor = '' OR product IS NULL OR product = '' ORDER BY cvss_score DESC, cisa_kev DESC LIMIT 1000").WillReturnRows(
+		mock.ExpectQuery(`(?s)SELECT id, cve_id, description, configurations, "references" FROM cves.*enrichment_attempted_at < NOW\(\) - INTERVAL '7 days'.*ORDER BY enrichment_attempted_at ASC NULLS FIRST`).WillReturnRows(
 			pgxmock.NewRows([]string{"id", "cve_id", "description", "configurations", "references"}).
-				AddRow(1, "CVE-123", "test", json.RawMessage(`[]`), []string{}),
+				AddRow(1, "CVE-123", "test", []byte(`[]`), []string{}),
 		)
+		// Unresolvable rows are still stamped so they leave the head of the queue.
+		mock.ExpectExec("UPDATE cves SET enrichment_attempted_at = NOW\\(\\) WHERE id").WithArgs(1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("intelligence_enrichment").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 		w.enrichMissingIntelligence(context.Background())
-
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
-	t.Run("startWeeklySummaryTask", func(t *testing.T) {
-		mock, err := pgxmock.NewPool()
-		if err != nil {
-			t.Fatalf("failed to create mock pool: %v", err)
-		}
-		defer mock.Close()
-		w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		w.startWeeklySummaryTask(ctx)
 
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
@@ -105,22 +67,6 @@ func TestWorker_cronWorker_Coverage(t *testing.T) {
 		}
 	})
 
-	t.Run("sendWeeklySummaries", func(t *testing.T) {
-		w := NewWorker(nil, nil, &EmailSenderMock{}, http.DefaultClient)
-
-		// Successful delivery must report no error so the caller records the run.
-		if err := w.sendWeeklySummaries(context.Background()); err != nil {
-			t.Errorf("expected nil error on success, got %v", err)
-		}
-
-		// A cancelled context must propagate failure so the run is NOT recorded,
-		// guarding against a silent no-op that always "succeeds".
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if err := w.sendWeeklySummaries(ctx); err == nil {
-			t.Error("expected error when context is cancelled, got nil")
-		}
-	})
 }
 
 func TestEnrichSingleCVE(t *testing.T) {

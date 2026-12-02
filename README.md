@@ -65,7 +65,7 @@ flowchart LR
   DB --> F{Subscriptions,<br/>assets & filters}
   F --> Q[Asynq queue + Redis buffer]
   Q --> OUT[Email digests · Webhooks]
-  DB --> UI[Dashboard · RSS · gRPC · public SEO pages]
+  DB --> UI[Dashboard · RSS · public SEO pages]
 ```
 
 ## Features
@@ -81,10 +81,11 @@ flowchart LR
 - **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [LLM Intelligence](#-llm-intelligence-optional)).
 
 ### Prioritization and alerting
-- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and `regex:` terms, combined with `&&` and `||`.
+- **Boolean alert filters** over `severity`/`cvss`, `epss`, `buzz`, `cisa` and case-insensitive `regex:` terms, combined with `&&` and `||`. Filters see the stored EPSS and KEV values, and a CVE that CISA added to KEV within the last 30 days is re-checked on the next sync, so `cisa = true` monitors fire for it (users already alerted about that CVE are not alerted twice).
+- **Keywords** can list several products separated by commas; alerts, dashboard, CSV export and RSS all match each one.
 - **Asset-linked monitoring** that maps CVEs to your infrastructure via keywords, with P0–P3 priorities.
 - **Alert routing** to different channels by severity or risk profile.
-- **Smart batching**: a Redis-backed buffer groups related threats into one digest; weekly summary emails.
+- **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
 - **Webhooks** with SSRF/DNS protection, and token-authenticated personal **RSS feeds**.
 - **Tiered quotas** for subscriptions and assets per user and team.
@@ -97,7 +98,6 @@ flowchart LR
 
 ### Operations
 - Self-healing health checks for the sync workers, Sentry error tracking and CI performance benchmarks.
-- Unauthenticated gRPC query interface on `127.0.0.1:9091` by default (`GRPC_BIND_ADDR`).
 - Dependabot updates for Go and npm.
 
 ## 🤖 LLM Intelligence (Optional)
@@ -154,8 +154,6 @@ The application is configured via environment variables, which `docker-compose.y
 | `NVD_API_KEY`| NIST NVD API Key (for higher rate limits) | `(empty)` |
 | `NVD_API_URL`| Custom NVD API endpoint (optional) | `https://...` |
 | `APP_ENV` | Application environment (`development`, `production`). `docker-compose.yml` now also defaults to `production`; set `development` explicitly for local work | `production` |
-| `GRPC_BIND_ADDR` | Listen address of the unauthenticated gRPC service | `127.0.0.1` |
-| `GRPC_PORT` | gRPC service port | `9091` |
 | `PORT` | Application server port | `8080` |
 | `SENTRY_DSN` | Sentry DSN for error reporting | `(empty)` |
 | `LLM_PROVIDER`| LLM provider chain, comma-separated (`ollama`, `gemini`, `mistral`, `openai`) | `ollama` |
@@ -206,17 +204,17 @@ The application follows a modular architecture designed to prevent monolithic fi
 - **`admin_handlers.go`**: Administrative user management.
 
 ### Worker Layer (`internal/worker`)
-- **`alert_worker.go`**: CVE queue processing and multi-variable filtering.
-- **`alert_buffer.go`**: Redis-backed digest creation and delivery delay logic.
+- **`alert_worker.go`**: Subscription matching and multi-variable filtering for CVE alerts.
+- **`alert_buffer.go`**: Redis-backed digest buffers per user and aggregation mode, flushed by scheduled asynq tasks. A flush moves its batch to an in-flight key until delivery outcomes are recorded, and only failed channel deliveries are retried.
 - **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
-- **`email_worker.go`**: SMTP delivery and verification email queue.
+- **`email_worker.go`**: Verification and email-change message rendering and SMTP delivery.
 - **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
 - **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
 - **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).
 - **`sync_threat_intel.go`**: Automated synchronization of public OSINT threat intelligence feeds mapping active Ransomware Campaigns and targeting Threat Actors to CVE records, supported by curated baseline fallback data.
 - **`sync_advisory_rss.go`**: Generalized multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, AWS, VMware, Oracle, GitHub, CERT-EU, FortiGuard, Cisco, Red Hat, Ubuntu, and ZDI. Implements a **"matched-only" policy** via `processAdvisoryFeed` (must contain valid CVE-ID) and `integrateAdvisoryCVE` (only syncs if the CVE already exists in the database) to prevent data bloat.
 - **`sync_epss.go`**: Probability-based risk scoring (FIRST EPSS).
-- **`cron_worker.go`**: Scheduled tasks (Weekly summaries).
+- **`cron_worker.go`**: Intelligence enrichment loop: fills missing vendor/product data every 24 hours (every 4 hours while more than 5,000 CVEs lack it) and handles on-demand enrichment requests.
 
 </details>
 
@@ -229,7 +227,6 @@ Vulfixx is hardened with enterprise-grade system improvements designed for high-
 - **Worker Graceful Shutdown & Atomic Sync Transactions**: Enhanced background synchronization processes (NVD, CISA KEV, RSS Advisory feeds) to run in atomic Postgres database transactions (`pgx.Tx`), ensuring incomplete sync operations are safely rolled back on failure or worker shutdown. All sync loops validate active context cancellation (`ctx.Done()`) at iteration boundaries for clean graceful exits.
 - **Decoupled Task Queue Architecture (Asynq)**: Shifts heavy background tasks (alert evaluations, verification emails, and email changes) off the HTTP flow using `github.com/hibiken/asynq` with automated exponential backoff retries.
 - **High-Performance Routing Layer (Chi)**: Replaced Gorilla Mux with modern standard-compliant `github.com/go-chi/chi/v5` featuring sub-routing, timeout propagation, and custom rate-limiting middleware.
-- **Secure gRPC Query Interface**: Exposes a secondary high-speed gRPC server on port `:9091` (bound to `127.0.0.1` by default via `GRPC_BIND_ADDR`; the service is unauthenticated) to support sub-millisecond external CVE intelligence queries.
 - **Real-time Activity Stream (SSE)**: Streams live audit log activities directly to the dashboard utilizing Server-Sent Events (SSE) backed by Redis Pub/Sub.
 - **Optimistic Locking & Concurrency Control**: Uses version columns on target entities to prevent conflicting updates during manual analyst modifications.
 - **Exclusively Argon2id Password Hashing**: Fully eliminated legacy Bcrypt support in favor of the more modern, computationally intensive Argon2id algorithm, hardened with pre-computed timing-safe dummy verification to completely neutralize side-channel user enumeration attempts.

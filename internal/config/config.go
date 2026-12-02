@@ -62,10 +62,6 @@ type Config struct {
 	OpenAIAPIKey      string
 	OpenAIModel       string
 	OpenAIEndpoint    string
-	GRPCPort          string
-	GRPCBindAddr      string
-	GRPCCertFile      string
-	GRPCKeyFile       string
 	WebhookSecret     string
 }
 
@@ -112,10 +108,6 @@ func LoadConfig() error {
 		OpenAIAPIKey:     decryptIfEncrypted(getEnv("OPENAI_API_KEY", "")),
 		OpenAIModel:      getEnv("OPENAI_MODEL", "kilo-auto/free"),
 		OpenAIEndpoint:   getEnv("OPENAI_ENDPOINT", ""),
-		GRPCPort:         getEnv("GRPC_PORT", "9091"),
-		GRPCBindAddr:     getEnv("GRPC_BIND_ADDR", "127.0.0.1"),
-		GRPCCertFile:     getEnv("GRPC_CERT_FILE", ""),
-		GRPCKeyFile:      getEnv("GRPC_KEY_FILE", ""),
 		WebhookSecret:    getEnv("WEBHOOK_SECRET", ""),
 	}
 

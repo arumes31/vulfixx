@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"cve-tracker/internal/db"
 	"errors"
 	"net/http"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestAdminUserManagementHandler(t *testing.T) {
@@ -228,5 +231,50 @@ func TestAdminDeleteUserHandler(t *testing.T) {
 				t.Errorf("%s: unmet expectations: %v", tt.name, err)
 			}
 		})
+	}
+}
+
+// Deleting a user must sign out their sessions; a session that still points
+// at a deleted user is treated as logged out instead of 500ing every page.
+func TestAdminDeleteUser_RevokesSessions(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatalf("failed to setup mock db: %v", err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	ctx := context.Background()
+	app.Redis.Set(ctx, "vulfixx_session:victim-sid", "data", time.Hour)
+	app.Redis.ZAdd(ctx, "user_sessions:2", redis.Z{Score: 1, Member: "victim-sid"})
+
+	mock.ExpectExec("DELETE FROM users WHERE id =").WithArgs(2).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+	mock.ExpectExec("INSERT INTO user_activity_logs").
+		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	form := url.Values{"id": {"2"}, "csrf_token": {"tok"}}
+	req := httptest.NewRequest("POST", "/admin/users/delete", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	session, _ := app.SessionStore.Get(req, "vulfixx-session")
+	session.Values["user_id"] = 1
+	session.Values["is_admin"] = true
+	session.Values["admin_csrf_token"] = "tok"
+	app.AdminDeleteUserHandler(httptest.NewRecorder(), req)
+
+	if n, _ := app.Redis.Exists(ctx, "vulfixx_session:victim-sid").Result(); n != 0 {
+		t.Errorf("deleted user's session still exists")
+	}
+
+	// A stale cookie for a deleted user renders the page as logged out.
+	mock.ExpectQuery("SELECT onboarding_completed FROM users WHERE id = \\$1").WithArgs(2).WillReturnError(pgx.ErrNoRows)
+	req = httptest.NewRequest("GET", "/login", nil)
+	setSessionUser(t, app, req, 2, false)
+	rr := httptest.NewRecorder()
+	app.RenderTemplate(rr, req, "login.html", nil)
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected 200 for a deleted user's stale session, got %d", rr.Code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
 	}
 }

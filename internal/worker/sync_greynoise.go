@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -204,7 +205,7 @@ func (w *Worker) fetchGreyNoiseHits(ctx context.Context, cveID string) (int, str
 		Total          int    `json:"total"`
 		Classification string `json:"classification"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(&data); err != nil {
 		return 0, "", err
 	}
 

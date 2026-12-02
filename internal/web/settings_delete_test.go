@@ -130,8 +130,8 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
 		hashedPassword, _ := auth.HashPassword("correct")
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -173,8 +173,8 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WithArgs(userID).
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -216,8 +216,8 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WithArgs(userID).
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -277,8 +277,8 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WithArgs(userID).
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -319,8 +319,8 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
 		// auth.Login will fail because password is empty
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", "somehash", true, false, "", false))
 

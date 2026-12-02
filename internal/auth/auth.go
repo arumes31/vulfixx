@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const MinPasswordLength = 8
@@ -41,7 +43,13 @@ func GenerateToken() (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
+// NormalizeEmail is the canonical form emails are stored and looked up in.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 func Register(ctx context.Context, email, password string) (string, error) {
+	email = NormalizeEmail(email)
 	if len(password) < MinPasswordLength {
 		return "", errors.New("password must be at least 8 characters long")
 	}
@@ -62,12 +70,12 @@ func Register(ctx context.Context, email, password string) (string, error) {
 
 	_, err = db.Pool.Exec(ctx, "INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)", email, hashedPassword, token, rssToken)
 	if err != nil {
-		// Normalize error to prevent email enumeration
-		if !strings.Contains(err.Error(), "unique constraint") && !strings.Contains(err.Error(), "duplicate key") {
-			masked := security.MaskEmail(email)
-			slog.Error("Registration error", "email", masked, "error", err)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
+			return "", ErrConflict
 		}
-		return "", ErrConflict
+		slog.Error("Registration error", "email", security.MaskEmail(email), "error", err)
+		return "", err
 	}
 	return token, nil
 }
@@ -82,13 +90,19 @@ func VerifyEmail(ctx context.Context, token string) error {
 	return nil
 }
 
+// userByEmailOrder picks one row when emails differ only by case (accounts
+// migration 00006 could not merge): the exact-case match wins, then the oldest.
+const userByEmailOrder = "WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1"
+
 // ResendVerificationToken rotates the verification token and returns
-// (newToken, oldToken, oldLastResend, error). The caller should use the old*
-// values to call RollbackResend if the downstream email send fails.
-func ResendVerificationToken(ctx context.Context, email string) (string, string, *time.Time, error) {
+// (userID, newToken, oldToken, oldLastResend, error). The caller passes userID
+// and the old* values to RollbackResend if the downstream email send fails.
+func ResendVerificationToken(ctx context.Context, email string) (int, string, string, *time.Time, error) {
+	typed := strings.TrimSpace(email)
+	email = NormalizeEmail(email)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return "", "", nil, err
+		return 0, "", "", nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -100,28 +114,28 @@ func ResendVerificationToken(ctx context.Context, email string) (string, string,
 
 	genericMsg := "If this email is registered and unverified, a new verification link will be sent."
 
-	err = tx.QueryRow(ctx, "SELECT id, is_email_verified, verification_resend_count, last_verification_resend_at, email_verify_token FROM users WHERE email = $1 FOR UPDATE", email).
+	err = tx.QueryRow(ctx, "SELECT id, is_email_verified, verification_resend_count, last_verification_resend_at, email_verify_token FROM users "+userByEmailOrder+" FOR UPDATE", email, typed).
 		Scan(&userID, &isVerified, &resendCount, &lastResend, &oldToken)
 	if err != nil {
-		return "", "", nil, errors.New(genericMsg)
+		return 0, "", "", nil, errors.New(genericMsg)
 	}
 
 	if isVerified {
-		return "", "", nil, errors.New(genericMsg)
+		return 0, "", "", nil, errors.New(genericMsg)
 	}
 
 	if lastResend != nil {
 		// Progressive backoff: 10m + (count * 20m)
 		waitTime := 10*time.Minute + time.Duration(resendCount)*20*time.Minute
 		if time.Since(*lastResend) < waitTime {
-			return "", "", nil, errors.New(genericMsg)
+			return 0, "", "", nil, errors.New(genericMsg)
 		}
 	}
 
 	newToken, err := GenerateToken()
 	if err != nil {
 		slog.Error("Error generating token for resend", "email", security.MaskEmail(email), "error", err)
-		return "", "", nil, errors.New(genericMsg)
+		return 0, "", "", nil, errors.New(genericMsg)
 	}
 
 	_, err = tx.Exec(ctx, `
@@ -133,31 +147,31 @@ func ResendVerificationToken(ctx context.Context, email string) (string, string,
 	`, newToken, userID)
 	if err != nil {
 		slog.Error("Error updating verification token", "email", security.MaskEmail(email), "error", err)
-		return "", "", nil, errors.New(genericMsg)
+		return 0, "", "", nil, errors.New(genericMsg)
 	}
 
 	if err = tx.Commit(ctx); err != nil {
 		slog.Error("Error committing resend transaction", "email", security.MaskEmail(email), "error", err)
-		return "", "", nil, errors.New(genericMsg)
+		return 0, "", "", nil, errors.New(genericMsg)
 	}
 
 	prevToken := ""
 	if oldToken != nil {
 		prevToken = *oldToken
 	}
-	return newToken, prevToken, lastResend, nil
+	return userID, newToken, prevToken, lastResend, nil
 }
 
 // RollbackResend atomically restores the previous email_verify_token, resend count,
 // and last_verification_resend_at so the prior verification link remains valid.
-func RollbackResend(ctx context.Context, email string, oldToken string, oldLastResend *time.Time) error {
+func RollbackResend(ctx context.Context, userID int, oldToken string, oldLastResend *time.Time) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE users 
 		SET email_verify_token = $2,
 		    verification_resend_count = GREATEST(0, verification_resend_count - 1),
 		    last_verification_resend_at = $3
-		WHERE email = $1 AND is_email_verified = FALSE
-	`, email, oldToken, oldLastResend)
+		WHERE id = $1 AND is_email_verified = FALSE
+	`, userID, oldToken, oldLastResend)
 	return err
 }
 
@@ -166,7 +180,7 @@ func Login(ctx context.Context, email, password string) (*models.User, error) {
 	var targetHash string
 
 	// Make sure we scan all relevant fields needed
-	err := db.Pool.QueryRow(ctx, "SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE email = $1", email).
+	err := db.Pool.QueryRow(ctx, "SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users "+userByEmailOrder, NormalizeEmail(email), strings.TrimSpace(email)).
 		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.IsEmailVerified, &user.IsTOTPEnabled, &user.TOTPSecret, &user.IsAdmin)
 
 	if err != nil {
@@ -204,6 +218,7 @@ func InitAdmin(ctx context.Context, email, password, totpSecret string) error {
 // InitAdminWithReset is InitAdmin with an explicit opt-in to overwrite the
 // password hash and TOTP secret of an existing admin account.
 func InitAdminWithReset(ctx context.Context, email, password, totpSecret string, forceReset bool) error {
+	email = NormalizeEmail(email)
 	if email == "" || password == "" {
 		return nil // No admin config provided, skip seeding
 	}
@@ -322,7 +337,7 @@ func RequestEmailChange(ctx context.Context, userID int, newEmail string) (strin
 			old_email_confirmed = FALSE,
 			new_email_confirmed = FALSE,
 			created_at = CURRENT_TIMESTAMP
-	`, userID, newEmail, oldToken, newToken)
+	`, userID, NormalizeEmail(newEmail), oldToken, newToken)
 
 	return oldToken, newToken, err
 }
@@ -374,7 +389,7 @@ func ConfirmEmailChange(ctx context.Context, token string) (bool, string, int, e
 
 	if oldConfirmed && newConfirmed {
 		// Both confirmed! Update user email and clean up request atomically
-		_, err = tx.Exec(ctx, "UPDATE users SET email = $1, is_email_verified = TRUE WHERE id = $2", newEmail, userID)
+		_, err = tx.Exec(ctx, "UPDATE users SET email = $1, is_email_verified = TRUE WHERE id = $2", NormalizeEmail(newEmail), userID)
 		if err != nil {
 			return false, "", 0, err
 		}

@@ -104,11 +104,11 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Verify per-network and per-account rate limits before checking TOTP.
-		// Fail closed if the counters cannot be read.
+		// Count this guess against the per-network and per-account budgets before
+		// checking TOTP. Fail closed if the counters cannot be updated.
 		rlKey := loginIPFailureKey(clientIP)
 		acctKey := totpAccountFailureKey(preAuthUserID)
-		if limited, err := a.limitReached(r.Context(), []string{rlKey, acctKey}, []int{loginIPMaxFailures, totpAccountMaxFailures}); limited {
+		if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, []string{rlKey, acctKey}, []int{loginIPMaxFailures, totpAccountMaxFailures}); limited {
 			msg := "Too many attempts"
 			if err != nil {
 				msg = "Login is temporarily unavailable. Please try again later."
@@ -146,8 +146,6 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !valid {
-			a.recordFailures(r.Context(), loginFailureWindow, rlKey, acctKey)
-
 			// Bound guesses per pre-auth session: after preAuthMaxAttempts the
 			// password has to be entered again.
 			attempts, _ := getSessionInt(session.Values["pre_auth_attempts"])
@@ -172,9 +170,10 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		// Clear the account counter on success. The per-network counter is left
-		// to expire so a successful login cannot be used to reset a shared budget.
+		// Clear the account counter on success. The per-network counter only gets
+		// this attempt back, so a successful login cannot reset a shared budget.
 		a.clearFailures(r.Context(), acctKey)
+		a.refundAttempts(r.Context(), rlKey)
 
 		// Regenerate session to prevent session fixation. preAuthUserID was read from
 		// the old session earlier; regenerateSession clears Values, which is what we
@@ -209,7 +208,7 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	rlKeyLogin := loginIPFailureKey(clientIP)
 	acctKeyLogin := loginAccountFailureKey(email)
-	if limited, err := a.limitReached(r.Context(), []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}); limited {
+	if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}); limited {
 		msg := "Too many attempts"
 		if err != nil {
 			msg = "Login is temporarily unavailable. Please try again later."
@@ -220,11 +219,11 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	user, err := auth.Login(r.Context(), email, password)
 	if err != nil {
-		a.recordFailures(r.Context(), loginFailureWindow, rlKeyLogin, acctKeyLogin)
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Error": "Invalid credentials"})
 		return
 	}
 	a.clearFailures(r.Context(), acctKeyLogin)
+	a.refundAttempts(r.Context(), rlKeyLogin)
 
 	// Block login for users who have not verified their email. Instead of
 	// establishing a session, re-render the login page with a banner that offers
@@ -302,7 +301,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	// captcha or validation attempts, so guessing the captcha is not free.
 	clientIP := a.GetClientIP(r)
 	rlKey := "reg_limit:" + rateLimitSubject(clientIP)
-	if limited, err := a.limitReached(r.Context(), []string{rlKey}, []int{regMaxAttempts}); limited {
+	if limited, err := a.reserveAttempts(r.Context(), time.Hour, []string{rlKey}, []int{regMaxAttempts}); limited {
 		msg := "Too many registration attempts. Please try again in an hour."
 		if err != nil {
 			msg = "Registration is temporarily unavailable. Please try again later."
@@ -310,13 +309,12 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": msg})
 		return
 	}
-	a.recordFailures(r.Context(), time.Hour, rlKey)
 
 	if err := r.ParseForm(); err != nil {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Invalid form"})
 		return
 	}
-	email := r.FormValue("email")
+	email := auth.NormalizeEmail(r.FormValue("email"))
 	password := r.FormValue("password")
 	passwordConfirm := r.FormValue("password_confirm")
 	captchaAnswer := r.FormValue("captcha")
@@ -333,25 +331,20 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, _ := a.SessionStore.Get(r, "vulfixx-session")
-	expected, _ := getSessionInt(session.Values["captcha_answer"])
-	actual, _ := strconv.Atoi(captchaAnswer)
-
-	if expected == 0 || actual != expected {
+	if !a.consumeCaptcha(w, r, captchaAnswer) {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Invalid captcha answer"})
 		return
 	}
-	// Clear captcha after use
-	delete(session.Values, "captcha_answer")
-	_ = session.Save(r, w)
 
+	const registeredMsg = "Registration successful. Please check your email to verify your account."
 	token, err := auth.Register(r.Context(), email, password)
 	if err != nil {
 		if errors.Is(err, auth.ErrConflict) {
-			a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Email address is already registered"})
+			// Same response as a new account, so the form cannot enumerate emails.
+			a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": registeredMsg})
 			return
 		}
-		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Registration failed"})
+		http.Error(w, "Registration failed", http.StatusInternalServerError)
 		return
 	}
 
@@ -376,7 +369,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 
 	if enqueueErr != nil {
@@ -392,7 +385,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	// #nosec G706 -- sanitized via sanitizeForLog and redactEmail
 	log.Printf("Verification queued for %q", sanitizeForLog(security.MaskEmail(email)))
 
-	a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "Registration successful. Please check your email to verify your account."})
+	a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": registeredMsg})
 }
 
 func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) {
@@ -406,10 +399,8 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// IP-based rate limit: 5 attempts per hour
-	clientIP := a.GetClientIP(r)
-	rlKey := "resend_limit:" + clientIP
-	if count, err := a.Redis.Get(r.Context(), rlKey).Int(); err == nil && count >= 5 {
+	// IP-based rate limit: 5 attempts per hour, every attempt counts.
+	if limited, _ := a.reserveAttempts(r.Context(), time.Hour, []string{resendIPKey(a.GetClientIP(r))}, []int{resendIPMaxAttempts}); limited {
 		log.Printf("IP rate limit hit for resend: %s", "REDACTED_IP")
 		a.RenderTemplate(w, r, "resend_verification.html", map[string]interface{}{"Error": "Too many resend attempts. Please try again in an hour."})
 		return
@@ -420,30 +411,22 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	email := r.FormValue("email")
-	captchaAnswer := r.FormValue("captcha")
+	email := auth.NormalizeEmail(r.FormValue("email"))
 
-	session, _ := a.SessionStore.Get(r, "vulfixx-session")
-	expected, _ := getSessionInt(session.Values["captcha_answer"])
-	actual, _ := strconv.Atoi(captchaAnswer)
-
-	if expected == 0 || actual != expected {
+	if !a.consumeCaptcha(w, r, r.FormValue("captcha")) {
 		a.RenderTemplate(w, r, "resend_verification.html", map[string]interface{}{"Error": "Invalid captcha answer", "Email": email})
 		return
 	}
-	delete(session.Values, "captcha_answer")
-	_ = session.Save(r, w)
 
 	// Per-email rate limit: 3 attempts per 30 mins
-	emailHash := sha256.Sum256([]byte(email))
-	emailRlKey := "resend_email_limit:" + hex.EncodeToString(emailHash[:])
-	if count, err := a.Redis.Get(r.Context(), emailRlKey).Int(); err == nil && count >= 3 {
+	if limited, _ := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
 		log.Printf("Email rate limit hit for resend: %s", security.MaskEmail(email)) // #nosec G706
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
 	}
 
-	token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	// The as-typed address lets an exact-case account win over a case duplicate.
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), r.FormValue("email"))
 	if err != nil {
 		// Log the real error internally but show generic success message to prevent enumeration
 		log.Printf("Error resending verification for %q: %v", security.MaskEmail(email), err) /* #nosec G706 */
@@ -458,7 +441,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 	})
 	if err != nil {
 		log.Printf("Error marshaling verification payload: %v", err)
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
 	}
@@ -468,35 +451,80 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 
 	if enqueueErr != nil {
 		log.Printf("Error enqueueing verification payload: %v", enqueueErr)
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
-	}
-
-	// Increment rate limits only after successful queueing
-	pipe := a.Redis.Pipeline()
-	pipe.Incr(r.Context(), rlKey)
-	pipe.Expire(r.Context(), rlKey, 1*time.Hour)
-	pipe.Incr(r.Context(), emailRlKey)
-	pipe.Expire(r.Context(), emailRlKey, 30*time.Minute)
-	if _, err := pipe.Exec(r.Context()); err != nil {
-		log.Printf("Redis pipeline error for resend limits: %v", err)
 	}
 
 	a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 }
 
+const (
+	resendIPMaxAttempts    = 5
+	resendEmailMaxAttempts = 3
+)
+
+func resendIPKey(clientIP string) string {
+	return "resend_limit:" + rateLimitSubject(clientIP)
+}
+
+func resendEmailKey(email string) string {
+	sum := sha256.Sum256([]byte(auth.NormalizeEmail(email)))
+	return "resend_email_limit:" + hex.EncodeToString(sum[:])
+}
+
+// captchaTTL is how long a captcha can be answered; its used-marker lives as long.
+const captchaTTL = 10 * time.Minute
+
+// newCaptchaID returns "<unix issue time>.<random>" so the issue time travels with the id.
+func newCaptchaID() (string, error) {
+	tok, err := auth.GenerateToken()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d.%s", time.Now().Unix(), tok), nil
+}
+
+// consumeCaptcha checks the submitted answer against the session and always
+// clears it, so each captcha image is good for exactly one attempt. The session
+// may be a client-side cookie that can be replayed, so the captcha id is also
+// burned in Redis; without Redis the check fails closed.
+func (a *App) consumeCaptcha(w http.ResponseWriter, r *http.Request, answer string) bool {
+	session, _ := a.SessionStore.Get(r, "vulfixx-session")
+	expected, _ := getSessionInt(session.Values["captcha_answer"])
+	id, _ := session.Values["captcha_id"].(string)
+	actual, _ := strconv.Atoi(answer)
+	delete(session.Values, "captcha_answer")
+	delete(session.Values, "captcha_id")
+	_ = session.Save(r, w)
+	if expected == 0 || a.Redis == nil {
+		return false
+	}
+	issued, _, ok := strings.Cut(id, ".")
+	issuedAt, err := strconv.ParseInt(issued, 10, 64)
+	if !ok || err != nil || time.Since(time.Unix(issuedAt, 0)) > captchaTTL {
+		return false
+	}
+	// Burn the id before checking the answer: a replayed CookieStore cookie must
+	// not get a second try after a wrong answer.
+	fresh, err := a.Redis.SetNX(r.Context(), "captcha_used:"+id, 1, captchaTTL).Result()
+	if err != nil {
+		log.Printf("Captcha: cannot record use, rejecting: %v", err)
+		return false
+	}
+	return fresh && actual == expected
+}
+
 // ResendVerificationInlineHandler handles AJAX "resend verification" requests
-// triggered from the login-page banner shown to unverified users. Unlike
-// ResendVerificationHandler it does not require a captcha (the user already
-// supplied valid credentials to surface the banner), but it keeps the same
-// per-IP and per-email rate limits and always returns a generic message so it
-// cannot be used to enumerate accounts.
+// triggered from the login-page banner shown to unverified users. The endpoint
+// is unauthenticated, so it requires the same captcha and per-IP/per-email
+// rate limits as ResendVerificationHandler, and always returns a generic
+// message so it cannot be used to enumerate accounts.
 func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		a.SendResponse(w, r, false, "", "", "Method not allowed")
@@ -507,8 +535,19 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	email := strings.TrimSpace(r.FormValue("email"))
+	email := auth.NormalizeEmail(r.FormValue("email"))
 	const genericMsg = "If this email is registered and unverified, a new verification link has been sent."
+
+	// Per-IP rate limit (shared budget with the captcha resend page): 5 / hour.
+	if limited, _ := a.reserveAttempts(r.Context(), time.Hour, []string{resendIPKey(a.GetClientIP(r))}, []int{resendIPMaxAttempts}); limited {
+		a.SendResponse(w, r, true, genericMsg, "", "")
+		return
+	}
+
+	if !a.consumeCaptcha(w, r, r.FormValue("captcha")) {
+		a.SendResponse(w, r, false, "", "", "Invalid captcha answer")
+		return
+	}
 
 	// Invalid email: pretend success to avoid leaking anything.
 	if err := Validate.Var(email, "required,email"); err != nil {
@@ -516,23 +555,14 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Per-IP rate limit (shared budget with the captcha resend page): 5 / hour.
-	clientIP := a.GetClientIP(r)
-	rlKey := "resend_limit:" + clientIP
-	if count, err := a.Redis.Get(r.Context(), rlKey).Int(); err == nil && count >= 5 {
-		a.SendResponse(w, r, true, genericMsg, "", "")
-		return
-	}
-
 	// Per-email rate limit: 3 / 30 minutes.
-	emailHash := sha256.Sum256([]byte(email))
-	emailRlKey := "resend_email_limit:" + hex.EncodeToString(emailHash[:])
-	if count, err := a.Redis.Get(r.Context(), emailRlKey).Int(); err == nil && count >= 3 {
+	if limited, _ := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
 	}
 
-	token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), email)
+	// The as-typed address lets an exact-case account win over a case duplicate.
+	userID, token, oldToken, oldLastResend, err := auth.ResendVerificationToken(r.Context(), r.FormValue("email"))
 	if err != nil {
 		// Already verified, unknown email, or still in backoff — generic response.
 		a.SendResponse(w, r, true, genericMsg, "", "")
@@ -541,7 +571,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 
 	payload, err := json.Marshal(map[string]string{"email": email, "token": token})
 	if err != nil {
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
 	}
@@ -551,22 +581,12 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		task := asynq.NewTask("task:email_verification", payload)
 		_, enqueueErr = a.AsynqClient.EnqueueContext(r.Context(), task)
 	} else {
-		enqueueErr = a.Redis.LPush(r.Context(), "email_verification_queue", payload).Err()
+		enqueueErr = errNoAsynqClient
 	}
 	if enqueueErr != nil {
-		_ = auth.RollbackResend(r.Context(), email, oldToken, oldLastResend)
+		a.rollbackResend(r, userID, oldToken, oldLastResend)
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
-	}
-
-	// Increment rate limits only after a successful enqueue.
-	pipe := a.Redis.Pipeline()
-	pipe.Incr(r.Context(), rlKey)
-	pipe.Expire(r.Context(), rlKey, 1*time.Hour)
-	pipe.Incr(r.Context(), emailRlKey)
-	pipe.Expire(r.Context(), emailRlKey, 30*time.Minute)
-	if _, err := pipe.Exec(r.Context()); err != nil {
-		log.Printf("Redis pipeline error for inline resend limits: %v", err)
 	}
 
 	a.SendResponse(w, r, true, genericMsg, "", "")
@@ -662,8 +682,14 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 
 	sum := v1 + v2
 
+	captchaID, err := newCaptchaID()
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
 	session, _ := a.SessionStore.Get(r, "vulfixx-session")
 	session.Values["captcha_answer"] = sum
+	session.Values["captcha_id"] = captchaID
 	_ = session.Save(r, w)
 
 	w.Header().Set("Content-Type", "image/svg+xml")
@@ -689,7 +715,7 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) CompleteOnboardingHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := a.GetUserID(r)
+	userID, ok := a.GetActiveUserID(r)
 	if !ok {
 		a.SendResponse(w, r, false, "", "", "Unauthorized")
 		return
@@ -801,4 +827,13 @@ func (a *App) ErrorReportHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sentry.CaptureMessage(fmt.Sprintf("Frontend Error: %s", msg))
+}
+
+// rollbackResend restores the previous verification token after a failed send;
+// a failure leaves the user waiting out the resend backoff, so it is logged.
+func (a *App) rollbackResend(r *http.Request, userID int, oldToken string, oldLastResend *time.Time) {
+	if err := auth.RollbackResend(r.Context(), userID, oldToken, oldLastResend); err != nil {
+		// #nosec G706 -- userID is an integer, err is a DB error
+		log.Printf("Error rolling back verification resend for user %d: %v", userID, err)
+	}
 }

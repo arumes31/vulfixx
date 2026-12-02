@@ -96,12 +96,6 @@ func TestApp_SessionMethods(t *testing.T) {
 		if !ok || id != 123 {
 			t.Errorf("expected (123, true), got (%d, %v)", id, ok)
 		}
-
-		// Test GetUserID as well since it calls GetActiveUserID
-		id, ok = app.GetUserID(req)
-		if !ok || id != 123 {
-			t.Errorf("GetUserID: expected (123, true), got (%d, %v)", id, ok)
-		}
 	})
 
 	t.Run("GetActiveUserID_NilStore", func(t *testing.T) {

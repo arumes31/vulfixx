@@ -50,6 +50,7 @@ services:
       - db
       - redis
     restart: unless-stopped
+    stop_grace_period: 45s # worker waits up to 30s for running syncs on shutdown
     read_only: true
     cap_drop: ["ALL"]
     security_opt:

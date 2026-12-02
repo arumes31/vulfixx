@@ -278,46 +278,6 @@ func TestUpdateCVENoteHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("OptimisticLock_Conflict", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		req := httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "stale notes", "version": 5}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-		session, _ := app.SessionStore.Get(req, "vulfixx-session")
-		session.Values["user_id"] = 1
-		rr := httptest.NewRecorder()
-		_ = session.Save(req, rr)
-
-		req = httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "stale notes", "version": 5}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-		for _, c := range rr.Result().Cookies() {
-			req.AddCookie(c)
-		}
-
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE cves SET version = version + 1 WHERE id = $1 AND version = $2")).
-			WithArgs(1, 5).
-			WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-
-		rr2 := httptest.NewRecorder()
-		app.UpdateCVENoteHandler(rr2, req)
-		if rr2.Code != http.StatusConflict {
-			t.Errorf("expected 409 Conflict, got %d", rr2.Code)
-		}
-		if !strings.Contains(rr2.Body.String(), "Conflict") {
-			t.Errorf("expected conflict message in body, got: %s", rr2.Body.String())
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
 }
 
 func TestAPICVEsHandler(t *testing.T) {

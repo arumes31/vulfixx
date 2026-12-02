@@ -123,7 +123,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT id, is_email_verified, verification_resend_count, last_verification_resend_at, email_verify_token FROM users").
-			WithArgs(email).
+			WithArgs(email, email).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "is_email_verified", "verification_resend_count", "last_verification_resend_at", "email_verify_token"}).
 				AddRow(1, false, 0, nil, nil))
 		mock.ExpectExec("UPDATE users SET email_verify_token").WithArgs(pgxmock.AnyArg(), 1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -155,7 +155,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 		lastResend := time.Now()
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT id, is_email_verified, verification_resend_count, last_verification_resend_at, email_verify_token FROM users").
-			WithArgs(email).
+			WithArgs(email, email).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "is_email_verified", "verification_resend_count", "last_verification_resend_at", "email_verify_token"}).
 				AddRow(1, false, 1, &lastResend, nil))
 		mock.ExpectRollback()
@@ -182,7 +182,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 		}
 
 		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users").
-			WithArgs(email).
+			WithArgs(email, email).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(1, email, hash, true, false, "", false))
 

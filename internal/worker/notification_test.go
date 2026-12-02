@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -32,32 +32,32 @@ func TestWorker_FloodProtection(t *testing.T) {
 	}
 	defer mock.Close()
 
-	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient}
+	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient, AsynqClient: newTestAsynqClient(t, mr.Addr())}
 	ctx := context.Background()
 	userID := 1
-	cve := &models.CVE{ID: 1, CVEID: ""}
+	cve := &models.CVE{ID: 1, CVEID: "CVE-2024-0001", CVSSScore: 7.0}
 	sub := models.UserSubscription{UserID: userID, AggregationMode: "hourly"}
 
-	// Mock CVE details fetch
-	mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
-	mock.ExpectQuery("SELECT cve_id").WithArgs(cve.ID).WillReturnRows(pgxmock.NewRows([]string{"cve_id", "description", "cvss_score", "vector_string", "cisa_kev", "epss_score", "cwe_id", "github_poc_count", "published_date", "references"}).
-		AddRow("CVE-2024-0001", "desc", 7.0, "V", false, 0.1, "CWE-1", 0, time.Now(), []string{}))
-	mock.ExpectExec("INSERT INTO alert_history").WithArgs(userID, cve.ID).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	expectClaim(mock, userID, cve.ID, 1)
+	expectSent(mock, 1)
 
 	// 1. First alert should pass
-	if !w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil) {
-		t.Errorf("First alert should have passed flood protection")
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil); !ok || err != nil {
+		t.Errorf("First alert should have passed flood protection: %v", err)
 	}
 
 	// 2. Flood it
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
 	rdb.Set(ctx, floodKey, 50, 0)
 
-	// Expect EXISTS again for second call
-	mock.ExpectQuery("SELECT EXISTS").WithArgs(userID, cve.ID).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(false))
-
-	if w.notifyIfNewWithCache(ctx, userID, cve, sub, "test@example.com", "", nil) {
-		t.Errorf("Alert should have been blocked by flood protection (count=51)")
+	// A different CVE, so only the flood limit (not the history claim) can stop it.
+	other := &models.CVE{ID: 2, CVEID: "CVE-2024-0002", CVSSScore: 7.0}
+	mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, other.ID).WillReturnError(pgx.ErrNoRows)
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, other, sub, "test@example.com", "", nil); ok || err != nil {
+		t.Errorf("notify = (%v, %v), want (false, nil) from flood protection", ok, err)
+	}
+	if n, _ := rdb.Get(ctx, floodKey).Int(); n != 51 {
+		t.Errorf("flood counter = %d, want 51", n)
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -73,7 +73,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	mock, _ := pgxmock.NewPool()
 	defer mock.Close()
 
-	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient}
+	w := &Worker{Pool: mock, Redis: rdb, HTTP: http.DefaultClient, AsynqClient: newTestAsynqClient(t, mr.Addr())}
 	ctx := context.Background()
 
 	cve := &models.CVE{CVEID: "CVE-MEDIUM", CVSSScore: 5.0}
@@ -82,7 +82,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	// Hourly should buffer
 	w.bufferAlert(ctx, 1, cve, sub, "test@example.com", "Asset1")
 
-	llen, _ := rdb.LLen(ctx, "alert_buffer:1").Result()
+	llen, _ := rdb.LLen(ctx, "alert_buffer:1:hourly").Result()
 	if llen != 1 {
 		t.Errorf("Expected 1 alert in buffer for hourly mode, got %d", llen)
 	}
@@ -92,7 +92,7 @@ func TestWorker_AggregationLogic(t *testing.T) {
 	// We need a mock for sendAlert or just verify it doesn't land in Redis
 	w.bufferAlert(ctx, 1, cveCritical, sub, "test@example.com", "Asset1")
 
-	llen, _ = rdb.LLen(ctx, "alert_buffer:1").Result()
+	llen, _ = rdb.LLen(ctx, "alert_buffer:1:hourly").Result()
 	if llen != 1 {
 		t.Errorf("Critical alert should have bypassed buffer, but LLEN is %d", llen)
 	}
@@ -125,12 +125,12 @@ func TestWorker_SlackTeamsDelivery(t *testing.T) {
 	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
-	success, err := w.sendSlackAlert(ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
+	success, err := w.sendSlackAlert(context.Background(), ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
 	if !success || err != "" {
 		t.Errorf("Slack delivery failed: %s", err)
 	}
 
-	success, err = w.sendTeamsAlert(ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
+	success, err = w.sendTeamsAlert(context.Background(), ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
 	if !success || err != "" {
 		t.Errorf("Teams delivery failed: %s", err)
 	}
@@ -160,7 +160,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
-	success, errStr := w.sendGenericWebhook(ts.URL, cve, "Asset1", "test@example.com")
+	success, errStr := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset1", "test@example.com")
 	if !success {
 		t.Fatalf("Signed webhook delivery failed: %s", errStr)
 	}

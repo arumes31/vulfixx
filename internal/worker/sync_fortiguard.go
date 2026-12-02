@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -214,7 +215,7 @@ func (w *Worker) fetchFortiGuardRSS(ctx context.Context) (map[string]struct {
 	}
 
 	var feed rssFeed
-	if err := xml.NewDecoder(resp.Body).Decode(&feed); err != nil {
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, maxHTTPBodyBytes)).Decode(&feed); err != nil {
 		return nil, fmt.Errorf("failed to decode FortiGuard RSS: %w", err)
 	}
 

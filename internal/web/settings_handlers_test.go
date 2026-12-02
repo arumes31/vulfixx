@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/hibiken/asynq"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
@@ -435,8 +436,8 @@ func TestSettingsHandlers_Detailed(t *testing.T) {
 			WithArgs(userID).
 			WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("user@example.com"))
 
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE email = \\$1").
-			WithArgs("user@example.com").
+		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE\\(totp_secret, ''\\), is_admin FROM users WHERE lower\\(email\\) = \\$1").
+			WithArgs("user@example.com", "user@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
@@ -564,8 +565,8 @@ func TestChangeEmailHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).
 				AddRow("old@example.com", false))
 
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE email = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -597,11 +598,12 @@ func TestChangeEmailHandler(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to start miniredis: %v", err)
 		}
-		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-		mr.Close() // Force error
+		deadAddr := mr.Addr()
+		mr.Close() // Force the enqueue to fail; the login counters keep the shared Redis.
 
 		app := setupTestApp(t, mock)
-		app.Redis = rdb
+		app.AsynqClient = asynq.NewClient(asynq.RedisClientOpt{Addr: deadAddr})
+		defer func() { _ = app.AsynqClient.Close() }()
 
 		userID := 1
 		form := url.Values{
@@ -624,8 +626,8 @@ func TestChangeEmailHandler(t *testing.T) {
 				AddRow("old@example.com", false))
 
 		// 2. auth.Login
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE email = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -689,8 +691,8 @@ func TestChangeEmailHandler(t *testing.T) {
 				AddRow("old@example.com", false))
 
 		// 2. auth.Login
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE email = $1")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 
@@ -764,8 +766,8 @@ func TestChangeEmailHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).
 				AddRow("old@example.com", false))
 
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE email = ")).
-			WithArgs("old@example.com").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE(totp_secret, ''), is_admin FROM users WHERE lower(email) = ")).
+			WithArgs("old@example.com", "old@example.com").
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "old@example.com", hashedPassword, true, false, "", false))
 

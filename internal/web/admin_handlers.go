@@ -87,7 +87,7 @@ func (a *App) AdminDeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Prevent admin from deleting themselves
-	currentUserID, ok := a.GetUserID(r)
+	currentUserID, ok := a.GetActiveUserID(r)
 	if !ok {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
@@ -105,6 +105,7 @@ func (a *App) AdminDeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.RowsAffected() > 0 {
+		a.RevokeUserSessions(r.Context(), id, "")
 		a.LogActivity(r.Context(), currentUserID, "user_delete", "Deleted user ID "+strconv.Itoa(id), a.GetClientIP(r), r.UserAgent())
 	}
 

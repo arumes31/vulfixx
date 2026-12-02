@@ -1,8 +1,10 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -116,9 +118,6 @@ func exploitationSummary(cisaKEV, cisaRansomware, exploitAvailable bool, greynoi
 
 func (a *App) GetTemplateFuncs() template.FuncMap {
 	return template.FuncMap{
-		"formatDate": func(t time.Time) string {
-			return t.Format("Jan 02, 2006")
-		},
 		"map": func(values ...interface{}) map[string]interface{} {
 			if len(values)%2 != 0 {
 				return nil
@@ -141,7 +140,6 @@ func (a *App) GetTemplateFuncs() template.FuncMap {
 			return int(float64(count) / float64(total) * 100)
 		},
 		"add":      func(a, b int) int { return a + b },
-		"subtract": func(a, b int) int { return a - b },
 		"multiply": func(a, b float64) float64 { return a * b },
 		"round":    func(f float64) int { return int(f + 0.5) },
 		"min": func(a, b float64) float64 {
@@ -286,6 +284,19 @@ func (a *App) GetTemplateFuncs() template.FuncMap {
 			}
 			return true
 		},
+		// subJSON is the edit modal's data. It is marshaled (not concatenated in
+		// the template) so any keyword stays valid JSON, and it only says whether
+		// webhook URLs exist: the URLs themselves are secrets.
+		"subJSON": func(s models.UserSubscription) string {
+			b, _ := json.Marshal(map[string]any{
+				"id": s.ID, "keyword": s.Keyword, "min_severity": s.MinSeverity,
+				"enable_email": s.EnableEmail, "enable_webhook": s.EnableWebhook, "enable_slack": s.EnableSlack,
+				"enable_teams": s.EnableTeams, "enable_browser_push": s.EnableBrowserPush,
+				"aggregation_mode": s.AggregationMode, "filter_logic": s.FilterLogic,
+				"has_webhook": s.WebhookURL != "", "has_slack": s.SlackWebhookURL != "", "has_teams": s.TeamsWebhookURL != "",
+			})
+			return string(b)
+		},
 		"toFloat": func(v interface{}) float64 {
 			switch n := v.(type) {
 			case float64:
@@ -328,6 +339,8 @@ func (a *App) InitTemplatesWithFuncs() error {
 		}
 		tmpl, err := template.New(name).Funcs(funcs).ParseFiles(baseFile, file)
 		if err != nil {
+			// Keep starting up with the other pages, but make the broken one visible.
+			slog.Error("Failed to parse template, page will be unavailable", "template", name, "error", err)
 			continue
 		}
 		a.TemplateMu.Lock()
