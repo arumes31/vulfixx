@@ -62,22 +62,18 @@ services:
       - POSTGRES_USER=cveuser
       - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - POSTGRES_DB=cvetracker
-    ports:
-      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
-    ports:
-      - "127.0.0.1:6379:6379"
     volumes:
       - ./data/redis:/data
     restart: unless-stopped
 
   ollama:
-    image: ghcr.io/arumes31/vulfixx-ollama:v2_test
+    image: ghcr.io/arumes31/vulfixx-ollama:latest
     volumes:
       - ./data/ollama:/root/.ollama
     environment:

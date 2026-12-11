@@ -286,11 +286,13 @@ func enrichCVEWithOSVData(cve *models.CVE, osvData *osvResponse) bool {
 
 		cve.AddAffectedProduct(vendor, product, versionStr, false)
 
+		// Only the VARCHAR(255) primary columns are bounded; an over-long value
+		// there would abort the whole batch. affected_products keeps full names.
 		if cve.Vendor == "" {
-			cve.Vendor = vendor
+			cve.Vendor = truncateRunes(vendor, maxNameLen)
 		}
 		if cve.Product == "" {
-			cve.Product = product
+			cve.Product = truncateRunes(product, maxNameLen)
 		}
 		changed = true
 	}

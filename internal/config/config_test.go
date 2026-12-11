@@ -141,6 +141,7 @@ func TestLoadConfig(t *testing.T) {
 				"ADMIN_PASSWORD":    "ap",
 				"ADMIN_TOTP_SECRET": "at",
 				"WEBHOOK_SECRET":    "w",
+				"ENCRYPTION_KEY":    "e",
 			},
 			wantFatal: false,
 		},

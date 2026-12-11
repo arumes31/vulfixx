@@ -53,7 +53,8 @@ func (a *App) RateLimitMiddleware(next http.Handler) http.Handler {
 		ip := a.GetClientIP(r)
 		l := a.getLimiter()
 
-		limitCtx, err := l.Get(r.Context(), ip)
+		// Keyed by /64 for IPv6, like the login counters, so one allocation is one client.
+		limitCtx, err := l.Get(r.Context(), rateLimitSubject(ip))
 		if err != nil {
 			// Fallback to next handler if rate limiting fails to prevent blocking user traffic
 			next.ServeHTTP(w, r)

@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Vulfixx: CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter and goes out as email digests, webhooks and RSS feeds">
+  <img src="./assets/readme/hero.svg?v=2" width="100%" alt="Vulfixx: CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter and goes out as email digests, webhooks and RSS feeds">
 </p>
 
 <p align="center">
   <a href="https://github.com/arumes31/vulfixx/actions/workflows/docker-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/docker-build.yml?branch=main&style=for-the-badge&logo=github" alt="Build Status"></a>
   <a href="https://github.com/arumes31/vulfixx/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/codeql.yml?branch=main&label=CodeQL&style=for-the-badge&logo=github" alt="CodeQL Status"></a>
   <a href="https://github.com/arumes31/vulfixx/actions/workflows/go-licenses.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/go-licenses.yml?branch=main&label=Licenses&style=for-the-badge&logo=github" alt="License Check Status"></a>
-  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=for-the-badge&logo=go" alt="Go Version">
+  <img src="https://img.shields.io/badge/Go-1.27.5-00ADD8?style=for-the-badge&logo=go" alt="Go Version">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/arumes31/vulfixx?style=for-the-badge" alt="License"></a>
 </p>
 
@@ -19,26 +19,32 @@ severity > 8 && epss > 0.1        # alert on critical CVEs that are likely to be
 cisa = true || buzz > 5           # or on anything in CISA KEV / with public PoCs on GitHub
 ```
 
-## Quick Start
+**Contents:** [Getting Started](#getting-started) · [Key Features](#key-features) · [Architecture](#project-architecture) · [Technology Stack](#technology-stack) · [Project Structure](#project-structure) · [Configuration](#configuration) · [Development Workflow](#development-workflow) · [Coding Standards](#coding-standards) · [Testing](#testing) · [Security](#security) · [Contributing](#contributing) · [License](#license)
+
+## Getting Started
 
 You need [Docker](https://www.docker.com/get-started) with [Docker Compose](https://docs.docker.com/compose/install/).
 
 ```bash
 git clone https://github.com/arumes31/vulfixx.git
 cd vulfixx
-cp .env.example .env   # then edit .env, see below
+cp .env.example .env   # then replace every placeholder, see below
 docker compose up --build
 ```
 
-Docker Compose reads `.env` and refuses to start until these variables are set, in every `APP_ENV`:
+Docker Compose reads `.env` and refuses to start until these variables are set. The application itself then rejects the example placeholders, so each one needs a real value:
 
-- `DB_PASSWORD`: the PostgreSQL password.
-- `ENCRYPTION_KEY`: a random 32-byte key for data encryption.
-- `SESSION_KEY`: a secure random string for session signing.
-- `CSRF_KEY`: a secure random string for CSRF protection (exactly 32 bytes).
-- `WEBHOOK_SECRET`: a secure random string for signing outgoing webhooks.
-- `SMTP_PASS` (with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`): your external SMTP server.
-- `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` (with `ADMIN_EMAIL`): the seeded administrator. Replace the example values.
+| Variable | What to put there |
+|----------|-------------------|
+| `DB_PASSWORD` | The PostgreSQL password |
+| `ENCRYPTION_KEY` | A random 32-byte key for data encrypted at rest |
+| `SESSION_KEY` | A random 32-byte key for session signing |
+| `CSRF_KEY` | A random string of exactly 32 bytes |
+| `WEBHOOK_SECRET` | A random string used to sign outgoing webhooks |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Your SMTP server |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | The seeded administrator (TOTP is mandatory, base32 secret) |
+
+`openssl rand -base64 24` prints a 32-character value that fits each of the keys.
 
 Prefer the pre-built image from the GitHub Container Registry?
 
@@ -46,33 +52,13 @@ Prefer the pre-built image from the GitHub Container Registry?
 docker compose -f docker-compose.ghcr.yml up
 ```
 
-The application is then available at `http://localhost:8080`. All options are listed under [Configuration](#configuration).
+The application is then available at `http://localhost:8080`. Cookies are `Secure` by default, so put a TLS-terminating reverse proxy in front (and set `TRUSTED_PROXIES`), or set `SECURE_COOKIE=false` for a local plain-HTTP test. All options are listed under [Configuration](#configuration).
 
-## How It Works
-
-```mermaid
-flowchart LR
-  subgraph Sources
-    NVD[NIST NVD]
-    KEV[CISA KEV]
-    EPSS[FIRST EPSS]
-    INTEL[OSV · GreyNoise · GitHub PoCs<br/>vendor RSS · threat intel feeds]
-  end
-  Sources --> W[Sync workers]
-  W --> DB[(PostgreSQL)]
-  W -. missing vendor/product .-> LLM[LLM extraction<br/>Ollama · Gemini · Mistral · OpenAI]
-  LLM --> DB
-  DB --> F{Subscriptions,<br/>assets & filters}
-  F --> Q[Asynq queue + Redis buffer]
-  Q --> OUT[Email digests · Webhooks]
-  DB --> UI[Dashboard · RSS · public SEO pages]
-```
-
-## Features
+## Key Features
 
 ### Threat intelligence
 - **NVD sync** with batch processing (200 CVEs per run) and automated 30-day refresh cycles for existing records.
-- **CISA KEV** synchronization, including the `knownRansomwareCampaignUse` flag, plus a public OSINT threat-intel feed (with a curated fallback baseline) that maps ransomware campaigns and threat actors to CVEs.
+- **CISA KEV** synchronization, including the `knownRansomwareCampaignUse` flag, plus a curated list that maps well-known ransomware campaigns and threat actors to CVEs.
 - **EPSS** exploit-prediction scores, **OSV** data and **GreyNoise** activity with stale-data detection.
 - **Vendor advisories** from CISA, Microsoft, Cisco, Red Hat, Ubuntu and more (RSS 1.0, 2.0 and Atom), stored only when they match a known CVE.
 - **Community signals**: Hacker News and Reddit discussions with a social heat score, and a GitHub "Buzz" meter for public PoCs.
@@ -87,7 +73,7 @@ flowchart LR
 - **Alert routing** to different channels by severity or risk profile.
 - **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
-- **Webhooks** with SSRF/DNS protection, and token-authenticated personal **RSS feeds**.
+- **Webhooks** (generic, Slack, Teams) with SSRF/DNS protection and HMAC signatures, and token-authenticated personal **RSS feeds**.
 - **Tiered quotas** for subscriptions and assets per user and team.
 
 ### Analyst workspace
@@ -100,25 +86,117 @@ flowchart LR
 - Self-healing health checks for the sync workers, Sentry error tracking and CI performance benchmarks.
 - Dependabot updates for Go and npm.
 
-## 🤖 LLM Intelligence (Optional)
+### Optional LLM extraction
 
 Vulfixx can use Large Language Models to fill in vendor, product and version data when official NVD metadata is missing or incomplete. This is especially useful for older CVEs or non-standard reports. `LLM_PROVIDER` accepts a comma-separated fallback chain, for example `gemini,mistral`.
 
-### Local LLM Setup (Recommended)
+**Local (Ollama)**
 By default, Vulfixx uses **Ollama** for private, local, and free CPU-based extraction.
 1. Start the services: `docker compose up -d`.
 2. On first start, the `ollama` container pulls `qwen2.5:3b` and builds the tuned extraction model from it. The model keeps the name `phi3-vulfixx` (the default `LLM_MODEL`) for configuration compatibility. Follow progress with `docker compose logs -f ollama`.
 3. The worker then automatically uses the local model for any CVE missing vendor/product data.
 
-### Cloud LLM Setup
+**Cloud (Gemini or Mistral)**
 If you prefer higher accuracy and speed, use **Google Gemini** or **Mistral**:
 1. Obtain an API key from Google AI Studio or Mistral.
 2. Set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=your_key` (or `LLM_PROVIDER=mistral` and `MISTRAL_API_KEY=your_key`) in your environment.
 
-### OpenAI Compatible API Setup
+**OpenAI-compatible endpoint**
 You can also use custom/local endpoints compatible with the OpenAI Chat Completions API (such as local LLM proxies or custom workspaces):
 1. Configure `LLM_PROVIDER=openai` in your environment.
 2. Set `OPENAI_ENDPOINT` (required, no default; e.g. `https://your-openai-compatible-host/v1`), `OPENAI_MODEL` (e.g. `kilo-auto/free`), and `OPENAI_API_KEY` (optional).
+
+## Project Architecture
+
+One Go binary runs the web server and the background workers. PostgreSQL holds all durable data; Redis holds sessions, rate-limit counters, the alert digest buffer and the Asynq task queue.
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    NVD[NIST NVD]
+    KEV[CISA KEV]
+    EPSS[FIRST EPSS]
+    INTEL[OSV · GreyNoise · GitHub PoCs<br/>vendor RSS · community signals]
+  end
+  Sources --> W[Sync workers]
+  W --> DB[(PostgreSQL)]
+  W -. missing vendor/product .-> LLM[LLM extraction<br/>Ollama · Gemini · Mistral · OpenAI]
+  LLM --> DB
+  DB --> F{Subscriptions,<br/>assets & filters}
+  F --> Q[Asynq queue + Redis buffer]
+  Q --> OUT[Email digests · Webhooks]
+  DB --> UI[Dashboard · RSS · public SEO pages]
+```
+
+- **Web layer** (`internal/web`): chi router, server-rendered `html/template` pages, session and CSRF handling, rate limiting, security headers.
+- **Worker layer** (`internal/worker`): periodic sync loops guarded by Redis locks, alert evaluation, digest buffering and multi-channel delivery. Sync runs are wrapped in database transactions and stop cleanly on shutdown.
+- **Data layer** (`internal/db`): `pgxpool` connection pool (optional read replica) and [Goose](https://github.com/pressly/goose) migrations embedded in the binary and applied at startup.
+
+<details>
+<summary><b>Key files by layer</b></summary>
+
+### Web Layer (`internal/web`)
+- **`base.go`**: Core middlewares (Auth, Admin, Proxy, Security), template rendering, and global stats caching.
+- **`auth_handlers.go`**: User identity, registration, and email verification.
+- **`dashboard_handlers.go`**: CVE monitoring, interactive sorting, status updates, and notes management.
+- **`subscription_handlers.go`**: Keyword subscriptions, RSS feeds, and alert actions.
+- **`asset_handlers.go`**: IT Asset inventory and keyword mapping.
+- **`activity_handlers.go`**: Audit logging and JSON activity exports.
+- **`alert_handlers.go`**: Chronological notification history.
+- **`admin_handlers.go`**: Administrative user management.
+
+### Worker Layer (`internal/worker`)
+- **`alert_worker.go`**: Subscription matching and multi-variable filtering for CVE alerts.
+- **`alert_buffer.go`**: Redis-backed digest buffers per user and aggregation mode, flushed by scheduled asynq tasks. A flush moves its batch to an in-flight key until delivery outcomes are recorded, and only failed channel deliveries are retried.
+- **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
+- **`email_worker.go`**: Verification and email-change message rendering and SMTP delivery.
+- **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
+- **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
+- **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).
+- **`sync_threat_intel.go`**: Curated mapping of ransomware campaigns and threat actors to CVE records. It makes no outbound request.
+- **`sync_advisory_rss.go`**: Generalized multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, AWS, VMware, Oracle, GitHub, CERT-EU, FortiGuard, Cisco, Red Hat, Ubuntu, and ZDI. Implements a **"matched-only" policy** via `processAdvisoryFeed` (must contain valid CVE-ID) and `integrateAdvisoryCVE` (only syncs if the CVE already exists in the database) to prevent data bloat.
+- **`sync_epss.go`**: Probability-based risk scoring (FIRST EPSS).
+- **`cron_worker.go`**: Intelligence enrichment loop: fills missing vendor/product data every 24 hours (every 4 hours while more than 5,000 CVEs lack it) and handles on-demand enrichment requests.
+
+</details>
+
+## Technology Stack
+
+| Area | Technology |
+|------|------------|
+| Language | Go 1.27.5 |
+| HTTP | [chi](https://github.com/go-chi/chi) v5.5, `html/template`, [filippo.io/csrf](https://pkg.go.dev/filippo.io/csrf), [rs/cors](https://github.com/rs/cors), [ulule/limiter](https://github.com/ulule/limiter) |
+| Database | PostgreSQL 15 via [pgx](https://github.com/jackc/pgx) v5.11, migrations with Goose v3.29 |
+| Cache, sessions, queue | Redis 7, [gorilla/sessions](https://github.com/gorilla/sessions) with a Redis store, [Asynq](https://github.com/hibiken/asynq) v0.26 |
+| Authentication | Argon2id (`golang.org/x/crypto`), TOTP ([pquerna/otp](https://github.com/pquerna/otp)) |
+| Frontend | Tailwind CSS v4.3 (built at image build time), vanilla JavaScript, Chart.js (vendored, no CDN) |
+| LLM (optional) | Ollama, Google Gemini (`google.golang.org/genai`), Mistral, any OpenAI-compatible endpoint |
+| Observability | `log/slog` (JSON in production), Sentry |
+| Packaging | Multi-stage Docker build onto `scratch`, non-root, read-only root filesystem, Docker Compose |
+| CI | GitHub Actions: golangci-lint v2, gosec, govulncheck, osv-scanner, CodeQL, gitleaks, Trivy |
+
+## Project Structure
+
+```text
+cmd/
+  cve-tracker/        main binary: web server and workers
+  healthcheck/        container health probe
+  fetch_cves/, test_llms/, improve_llm/   LLM extraction benchmark tooling
+internal/
+  auth/               registration, login, Argon2id, email change, admin seeding
+  config/             environment configuration and validation
+  db/                 connection pools, Redis, embedded SQL migrations
+  llm/                vendor/product extraction clients
+  models/             CVE, user and subscription models
+  security/           AES-GCM encryption, SSRF checks, log redaction
+  web/                router, handlers, middlewares, sessions
+  worker/             sync loops, alert evaluation, notifier
+templates/            server-rendered HTML pages
+static/               built CSS, fonts, vendored JavaScript
+addons/ollama-init/   Ollama image that builds the tuned extraction model
+scripts/pre-push.sh   local lint and test run
+docs/                 integration notes and plans
+```
 
 ## Configuration
 
@@ -143,9 +221,9 @@ The application is configured via environment variables, which `docker-compose.y
 | `SMTP_MAILFROM`| Sender address for emails (defaults to `SMTP_USER`) | `alerts@example.com` |
 | `SESSION_KEY`| Session signing key | `supersecretkey...` |
 | `CSRF_KEY` | CSRF protection key (32 bytes) | `0123456789...` |
-| `ENCRYPTION_KEY` | Data encryption key (32 bytes, required by Compose) | `(empty)` |
+| `ENCRYPTION_KEY` | Key for data encrypted at rest (TOTP secrets, encrypted config values). Required by Compose. Changing it invalidates stored TOTP secrets | `(empty)` |
 | `WEBHOOK_SECRET` | HMAC key for signing outgoing webhooks (`X-Vulfixx-Signature`, required by Compose) | `(empty)` |
-| `SECURE_COOKIE` | Enable secure cookie flag (for HTTPS) | `true` |
+| `SECURE_COOKIE` | Secure cookie flag. Set `false` only for local plain-HTTP testing | `true` |
 | `BASE_URL` | Application base URL | `http://localhost:8080` |
 | `ADMIN_EMAIL`| Seed administrator email | `admin@example.com` |
 | `ADMIN_PASSWORD`| Seed administrator password | `change-me` |
@@ -185,156 +263,84 @@ The application is configured via environment variables, which `docker-compose.y
 | `OLLAMA_MAX_LOADED_MODELS` | Max models kept in memory | `1` |
 | `OLLAMA_DEBUG` | Enable verbose Ollama server logs | `1` |
 
-> **Security Warning:** The default seed values for `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_TOTP_SECRET` are insecure and must be changed before deploying to production. Please generate a strong password and a unique base32 TOTP secret. It is highly recommended to rotate the seeded admin credentials and remove defaults from any production configuration.
+> **Placeholders are rejected.** Outside `APP_ENV=development` the application refuses to start while `DB_PASSWORD`, `SESSION_KEY`, `WEBHOOK_SECRET`, `ENCRYPTION_KEY`, `ADMIN_PASSWORD` or `ADMIN_TOTP_SECRET` still hold a value from `.env.example`.
 
-## 🏗️ Architecture
-The application follows a modular architecture designed to prevent monolithic files and improve domain separation.
+## Development Workflow
 
-<details>
-<summary><b>Key files by layer</b></summary>
+For local development you need [Go 1.27.5](https://go.dev/dl/) and Node.js for the Tailwind CSS build (`npm run build`, or `npm run watch`).
 
-### Web Layer (`internal/web`)
-- **`base.go`**: Core middlewares (Auth, Admin, Proxy, Security), template rendering, and global stats caching.
-- **`auth_handlers.go`**: User identity, registration, and email verification.
-- **`dashboard_handlers.go`**: CVE monitoring, interactive sorting, status updates, and notes management.
-- **`subscription_handlers.go`**: Keyword subscriptions, RSS feeds, and alert actions.
-- **`asset_handlers.go`**: IT Asset inventory and keyword mapping.
-- **`activity_handlers.go`**: Audit logging and JSON activity exports.
-- **`alert_handlers.go`**: Chronological notification history.
-- **`admin_handlers.go`**: Administrative user management.
+1. Branch from `main`. Nothing is committed to `main` directly.
+2. Make the change with its tests and run `./scripts/pre-push.sh` (golangci-lint plus `go test -short ./...`).
+3. Open a pull request. CI (`.github/workflows/docker-build.yml`) runs lint, gosec, govulncheck, osv-scanner and the test suite with the race detector, then builds the image and scans it with Trivy. CodeQL, gitleaks, a licence check, a dead-code check and a dependency review run as separate workflows. Advisory AI reviews comment on the pull request.
+4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `ghcr.io/arumes31/vulfixx:latest`; tags `v*.*.*` publish a release image.
 
-### Worker Layer (`internal/worker`)
-- **`alert_worker.go`**: Subscription matching and multi-variable filtering for CVE alerts.
-- **`alert_buffer.go`**: Redis-backed digest buffers per user and aggregation mode, flushed by scheduled asynq tasks. A flush moves its batch to an in-flight key until delivery outcomes are recorded, and only failed channel deliveries are retried.
-- **`notifier.go`**: Multi-channel dispatcher (Email, Webhooks) with SSRF/DNS protection.
-- **`email_worker.go`**: Verification and email-change message rendering and SMTP delivery.
-- **`sync_nvd.go`**: NVD CVE data synchronization with incremental backoff.
-- **`sync_github.go`**: GitHub Social Buzz and PoC discovery tracking.
-- **`sync_cisa.go`**: Automated CISA KEV catalog synchronization with high-visibility extraction of ransomware campaign flags (`cisa_ransomware`).
-- **`sync_threat_intel.go`**: Automated synchronization of public OSINT threat intelligence feeds mapping active Ransomware Campaigns and targeting Threat Actors to CVE records, supported by curated baseline fallback data.
-- **`sync_advisory_rss.go`**: Generalized multi-format synchronization (RSS 1.0, 2.0, and Atom) for official bulletins from CISA, Microsoft, AWS, VMware, Oracle, GitHub, CERT-EU, FortiGuard, Cisco, Red Hat, Ubuntu, and ZDI. Implements a **"matched-only" policy** via `processAdvisoryFeed` (must contain valid CVE-ID) and `integrateAdvisoryCVE` (only syncs if the CVE already exists in the database) to prevent data bloat.
-- **`sync_epss.go`**: Probability-based risk scoring (FIRST EPSS).
-- **`cron_worker.go`**: Intelligence enrichment loop: fills missing vendor/product data every 24 hours (every 4 hours while more than 5,000 CVEs lack it) and handles on-demand enrichment requests.
+To run the CI pipeline locally with [act](https://github.com/nektos/act): `act`, or one job with `act -j test`.
 
-</details>
+Database changes go in a new numbered file under `internal/db/sql/migrations/`; migrations run automatically at startup. With the `goose` CLI you can inspect them:
 
-## ⚡ Core System Hardening & Performance
-
-Vulfixx is hardened with enterprise-grade system improvements designed for high-availability, performance, and transactional safety:
-- **Redis-Backed Session Store**: Migrated from client-side cookie stores to server-side Redis session storage using `github.com/rbcervilla/redisstore/v9`, enabling instant session revocation and enhanced security. Retains an automatic, secure encrypted `CookieStore` fallback for local or test environments without a running Redis instance.
-- **Standardized Structured Logging (`log/slog`)**: Global transition to standard library structured logging (`log/slog`) with context support. Configured to output clean, high-performance JSON logs in production for ingestion by log collectors, and a human-readable structured output in development environments.
-- **Database Connection Pool Optimization (`pgxpool`)**: Configured customized connection pool limits explicitly (`MaxConns = 25`, `MinConns = 5`, `MaxConnLifetime = 30m`, `MaxConnIdleTime = 15m`) to guarantee ready warmed connections and prevent database connection starvation.
-- **Worker Graceful Shutdown & Atomic Sync Transactions**: Enhanced background synchronization processes (NVD, CISA KEV, RSS Advisory feeds) to run in atomic Postgres database transactions (`pgx.Tx`), ensuring incomplete sync operations are safely rolled back on failure or worker shutdown. All sync loops validate active context cancellation (`ctx.Done()`) at iteration boundaries for clean graceful exits.
-- **Decoupled Task Queue Architecture (Asynq)**: Shifts heavy background tasks (alert evaluations, verification emails, and email changes) off the HTTP flow using `github.com/hibiken/asynq` with automated exponential backoff retries.
-- **High-Performance Routing Layer (Chi)**: Replaced Gorilla Mux with modern standard-compliant `github.com/go-chi/chi/v5` featuring sub-routing, timeout propagation, and custom rate-limiting middleware.
-- **Real-time Activity Stream (SSE)**: Streams live audit log activities directly to the dashboard utilizing Server-Sent Events (SSE) backed by Redis Pub/Sub.
-- **Optimistic Locking & Concurrency Control**: Uses version columns on target entities to prevent conflicting updates during manual analyst modifications.
-- **Exclusively Argon2id Password Hashing**: Fully eliminated legacy Bcrypt support in favor of the more modern, computationally intensive Argon2id algorithm, hardened with pre-computed timing-safe dummy verification to completely neutralize side-channel user enumeration attempts.
-
-## Development
-
-For local development you need [Go 1.27.4](https://go.dev/dl/), Node.js for the Tailwind CSS build (`npm run build`), and optionally [act](https://github.com/nektos/act) to run the GitHub Actions pipeline locally.
-
-### Dependency override
-
-`package.json` pins Tailwind CLI's `@parcel/watcher` dependency to 2.6.0. This
-compatible parent update removes micromatch/braces, including the unpatched
-GHSA-vfj7-8cjw-p6xm. Remove the override once Tailwind CLI selects a safe watcher
-release itself; verify both CSS builds and watch-mode rebuilds when changing it.
-
-### Running Tests
-
-To run the Go test suite:
 ```bash
-go test ./...
-```
-
-To run tests with the race detector enabled (requires CGO and a C compiler like GCC):
-```powershell
-# On Windows, install WinLibs MinGW via winget if not present:
-# winget install BrechtSanders.WinLibs.POSIX.UCRT
-
-# Then run with CGO enabled (adjust gcc path as needed):
-$env:CGO_ENABLED="1"
-go test -race ./...
-```
-
-To run the dashboard handler benchmark:
-```bash
-./test_perf.sh
-```
-
-### CI/CD Pipeline
-
-This project uses a modern GitHub Actions pipeline (`.github/workflows/docker-build.yml`) for continuous integration:
-- **Environment**: All CI jobs run in a **Go 1.27.4** containerized environment.
-- **Unit Testing**: Automated Go tests to ensure logic correctness.
-- **Linting**: Strict code quality checks with `golangci-lint` (v2.x).
-- **Security Scanning**:
-  - **Gosec**: Static Analysis (SAST) with `gosec`.
-  - **Govul**: Vulnerability scanning with `govulncheck`.
-  - **Godep**: Dependency security scanning with `osv-scanner`.
-- **Styling**: Modernized CSS pipeline with **Tailwind CSS v4** for high-performance, zero-runtime styling.
-- **Container Publishing**: Images are automatically built and pushed to **GitHub Container Registry (GHCR)**.
-
-To run the entire CI pipeline locally using `act`:
-```bash
-act
-```
-Or run specific jobs:
-```bash
-act -j test
-act -j lint
-```
-
-## 🗄️ Database Migrations (Goose)
-
-Vulfixx integrates **Goose** (the Go-native database migration framework) for robust, versioned database schema alterations and automated upgrades.
-
-### Key Features
-- **Dynamic Connection Strings**: Credentials and connection options (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE`) are dynamically gathered from the environment at startup to construct secure PostgreSQL connection strings.
-- **Embedded Migrations**: All SQL migrations are compiled directly into the Go binary using `//go:embed` and executed programmatically on application startup.
-- **Zero-Dependency Execution**: No external python interpreter, pip dependencies, or site-packages are required. The migrations run instantly with microsecond latencies.
-
-### CLI Usage (Optional)
-If you install the `goose` CLI tool, you can inspect or manage migrations manually:
-```bash
-# To check the status of migrations
 goose -dir internal/db/sql/migrations postgres "host=localhost user=youruser dbname=yourdb sslmode=disable" status
-
-# To manually apply migrations
-goose -dir internal/db/sql/migrations postgres "host=localhost user=youruser dbname=yourdb sslmode=disable" up
 ```
 
-## 🛡️ Security Hardening & Audit
+`package.json` pins Tailwind CLI's `@parcel/watcher` dependency to 2.6.0, which removes micromatch/braces and the unpatched GHSA-vfj7-8cjw-p6xm. Remove the override once Tailwind CLI selects a safe watcher itself.
 
-The codebase has undergone a comprehensive security audit (April 2026) using automated static analysis (`gosec`), dependency scanning (`govulncheck`), and manual penetration testing of the public surface.
+## Coding Standards
 
-### Recent Remediation Actions
-- **Route Token Leak Protection**: Removed sensitive tokens from URL path parameters in favor of query-based extraction, preventing token leakage in web server access logs and browser histories.
-- **Nil-Pointer Safety in RenderTemplate**: Implemented dynamic reflection checks on templates using `v.IsNil()` to completely eliminate runtime nil pointer panics on pointer rendering paths.
-- **Redis Client Safety**: Hardened the dashboard handlers with safety checks to gracefully handle uninitialized Redis caches, falling back cleanly to direct database queries.
-- **JSON Marshaling Error Mitigation**: Ensured all OSV synchronization routines log and gracefully handle JSON serialization errors, avoiding silent database corruption or data loss.
-- **XSS Mitigation (CSP Nonces)**: Implemented unique per-request cryptographic nonces for all inline scripts.
-- **Structured Data Protection**: Hardened JSON-LD generation with backend marshaling and `template.HTML` escaping.
-- **Public Surface Abuse Prevention**: Integrated `RateLimitMiddleware` on all public SEO routes and implemented strict pagination depth validation.
-- **SSRF Mitigation**: Implemented strict URL validation and scheme checks in all worker synchronization tasks.
-- **SMTP Injection Protection**: Centralized email sanitization (`sanitizeEmail`) with CR/LF stripping and proper RFC parsing.
-- **Session Security**: Enforced `SameSite=Lax` cookie policy and made `sslmode` configurable for secure production database connections.
-- **SQL Injection Prevention**: 100% migration to parameterized queries via `pgx/v5` for all search and filter logic.
+- Code is formatted with `gofmt` and must pass `golangci-lint` v2 (configuration in [`.golangci.yml`](.golangci.yml)) and `gosec`.
+- SQL is always parameterized through `pgx`. Dynamic parts such as sort columns come from allow-lists, never from request values.
+- Every query on user data is scoped by `user_id` or a checked team membership.
+- Templates use `html/template` auto-escaping. Inline scripts carry the per-request CSP nonce. JavaScript, CSS and fonts are served from `static/`, not from CDNs.
+- Outbound requests to user-supplied URLs go through the SSRF-checked client; remote response bodies are read through a size limit.
+- New logging uses `log/slog`. Secrets, tokens and full email addresses are not logged (`security.MaskEmail`).
+- Comments explain why, not what.
 
-### Automated Checks & CI Performance
-The CI pipeline automatically runs:
-- `golangci-lint`: Linting with cached build and tool binaries.
-- `gosec`: Vulnerability scanning and static security analysis with binary caching.
-- `go test`: Unit and integration test suite with the race detector; web tests reuse parsed templates and one in-memory Redis.
-- `govulncheck` & `osv-scanner`: Dependency vulnerability scans with cached tool binaries.
-- `Docker Build & Push`: Runs after all checks pass and scans the image with Trivy.
+## Testing
 
-To run checks locally before pushing:
 ```bash
-./scripts/pre-push.sh
+go test ./...            # full suite
+go test -short ./...     # fast subset used by the pre-push script
+go test -race ./...      # race detector, needs CGO and a C compiler
+./test_perf.sh           # dashboard handler benchmark
 ```
+
+Tests need no running services: PostgreSQL is mocked with [pgxmock](https://github.com/pashagolub/pgxmock) and Redis with [miniredis](https://github.com/alicebob/miniredis). Handlers are exercised through `httptest`; `internal/web/test_helper.go` provides the shared app, parsed templates and in-memory Redis. Tests live next to the code as `*_test.go`, with a fuzz test for the model scanners and benchmarks for the hot handlers.
+
+Without a local Go toolchain, run the suite in Docker:
+
+```bash
+docker run --rm -v "$PWD:/src" -w /src golang:1.27.5 go test ./...
+```
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+What the application does to protect a deployment:
+
+- **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets encrypted at rest, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
+- **Sessions**: server-side in Redis, `HttpOnly`, `Secure`, `SameSite=Lax` cookies, at most three concurrent sessions per user.
+- **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a nonce-based Content Security Policy, HSTS and the other standard security headers.
+- **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them.
+- **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are HMAC-signed (`X-Vulfixx-Signature`).
+- **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. `docker-compose.ghcr.yml` does not publish PostgreSQL or Redis on the host.
+- **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it.
+
+### Audit history
+
+- **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, and six Go standard-library advisories (Go 1.27.5).
+- **April 2026**: static analysis (`gosec`), dependency scanning (`govulncheck`) and manual testing of the public surface. Fixed: tokens in URL paths, CSP nonces for inline scripts, SMTP header injection, SSRF checks in the sync workers.
+
+Known limits: the registration captcha is a plain arithmetic challenge and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL and cannot be rotated from the UI; with the bundled Compose files the application connects to PostgreSQL as the database superuser.
+
+## Contributing
+
+Contributions are welcome. Open an issue first for larger changes, then follow the [Development Workflow](#development-workflow) and the [Coding Standards](#coding-standards). Good files to read before writing code:
+
+- a handler with ownership checks and JSON plus form responses: [`internal/web/subscription_handlers.go`](internal/web/subscription_handlers.go)
+- a sync worker with a transaction, a size-limited fetch and a Redis lock: [`internal/worker/sync_cisa.go`](internal/worker/sync_cisa.go)
+- a table-driven handler test: [`internal/web/login_guard_test.go`](internal/web/login_guard_test.go)
+
+Report security issues through [SECURITY.md](SECURITY.md), not through public issues.
 
 ## License
 

@@ -26,7 +26,14 @@ const (
 	loginAccountMaxFailures = 10
 	// totpAccountMaxFailures caps failed second-factor attempts per account.
 	totpAccountMaxFailures = 5
-	loginFailureWindow     = 15 * time.Minute
+	// reauthMaxFailures caps failed password/TOTP re-authentication attempts of a
+	// signed-in user on the settings forms.
+	reauthMaxFailures = 5
+	// emailChangeMaxPerHour caps confirmation mails one user can trigger.
+	emailChangeMaxPerHour = 3
+	// maxOwnedTeams caps teams one user can create (team names are globally unique).
+	maxOwnedTeams      = 10
+	loginFailureWindow = 15 * time.Minute
 	// preAuthMaxAttempts bounds TOTP guesses within one pre-auth session; once
 	// exceeded the user has to re-enter the password.
 	preAuthMaxAttempts = 5
@@ -70,6 +77,10 @@ func loginIPFailureKey(clientIP string) string {
 func loginAccountFailureKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
 	return "login_failures_acct:" + hex.EncodeToString(sum[:])
+}
+
+func settingsFailureKey(userID int) string {
+	return fmt.Sprintf("settings_failures:%d", userID)
 }
 
 func totpAccountFailureKey(userID int) string {
@@ -161,6 +172,11 @@ var totpValidateOpts = totp.ValidateOpts{Period: totpPeriod, Skew: 1, Digits: ot
 // matchTOTPCounter returns the time step a code is valid for, honoring the
 // usual +/-1 step skew, or false when the code does not match.
 func matchTOTPCounter(code, secret string, now time.Time) (int64, bool) {
+	// An empty secret is a valid HMAC key: codes for it can be computed by anyone.
+	// It is what an undecryptable stored secret turns into, so fail closed.
+	if secret == "" {
+		return 0, false
+	}
 	period := int64(totpPeriod)
 	current := now.Unix() / period
 	matched := int64(-1)

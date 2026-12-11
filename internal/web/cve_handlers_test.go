@@ -372,7 +372,7 @@ func TestCVEDetailHandler_LoggedIn(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta(`SELECT a.name, COALESCE(array_agg(ak.keyword) FILTER (WHERE ak.keyword IS NOT NULL), '{}')
 			FROM assets a
 			LEFT JOIN asset_keywords ak ON a.id = ak.asset_id
-			WHERE a.user_id = $1 OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
+			WHERE (a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
 			GROUP BY a.id, a.name`)).
 			WithArgs(userID).
 			WillReturnRows(pgxmock.NewRows([]string{"name", "keywords"}).

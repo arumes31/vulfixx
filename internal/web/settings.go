@@ -3,12 +3,16 @@ package web
 import (
 	"context"
 	"cve-tracker/internal/auth"
+	"cve-tracker/internal/security"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/pquerna/otp/totp"
@@ -63,7 +67,7 @@ func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
 	// Save secret to db. Only allowed while 2FA is not yet active: re-enrolling
 	// an enabled account would let anyone holding a session swap the victim's
 	// authenticator without knowing the current code.
-	res, err := a.Pool.Exec(r.Context(), "UPDATE users SET totp_secret = $1 WHERE id = $2 AND is_totp_enabled = FALSE", key.Secret(), userID)
+	res, err := a.Pool.Exec(r.Context(), "UPDATE users SET totp_secret = $1 WHERE id = $2 AND is_totp_enabled = FALSE", security.SealSecret(key.Secret()), userID)
 	if err != nil {
 		http.Error(w, "Error saving TOTP secret", http.StatusInternalServerError)
 		return
@@ -110,6 +114,7 @@ func (a *App) VerifyTOTPHandler(w http.ResponseWriter, r *http.Request) {
 
 	var secret string
 	err := a.Pool.QueryRow(r.Context(), "SELECT totp_secret FROM users WHERE id = $1", userID).Scan(&secret)
+	secret = security.OpenSecret(secret)
 	if err != nil || secret == "" {
 		http.Redirect(w, r, "/settings", http.StatusFound)
 		return
@@ -235,7 +240,19 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	verifyTOTP := func(secret string) (bool, error) {
 		return a.consumeTOTP(r.Context(), userID, totpCode, secret)
 	}
+	// Without this budget a stolen session could guess the password and then the
+	// TOTP code here at the global request rate, far above the login limits.
+	// Its own counter: the password-only forms clear theirs on success, which would
+	// otherwise reset the TOTP guesses counted here.
+	failKey := "pwchange_failures:" + strconv.Itoa(userID)
+	if limited, _ := a.reserveAttempts(r.Context(), loginFailureWindow, []string{failKey}, []int{reauthMaxFailures}); limited {
+		renderError("Too many attempts. Please try again later.")
+		return
+	}
 	err = auth.ChangePassword(r.Context(), userID, currentPassword, newPassword, verifyTOTP)
+	if err == nil {
+		a.clearFailures(r.Context(), failKey)
+	}
 	if err != nil {
 		errMsg := err.Error()
 		// Map known errors to safe user-facing messages; log unknown ones
@@ -324,8 +341,14 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !a.verifyAccountPassword(r.Context(), email, password) {
+	if !a.verifyAccountPassword(r.Context(), userID, email, password) {
 		renderError("Invalid password")
+		return
+	}
+	// Each request mails an arbitrary address: cap it so the form cannot be
+	// looped to flood a third party from this instance's SMTP identity.
+	if limited, _ := a.reserveAttempts(r.Context(), time.Hour, []string{"email_change:" + strconv.Itoa(userID)}, []int{emailChangeMaxPerHour}); limited {
+		renderError("Too many email change requests. Please try again later.")
 		return
 	}
 
@@ -385,7 +408,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !a.verifyAccountPassword(r.Context(), email, password) {
+	if !a.verifyAccountPassword(r.Context(), userID, email, password) {
 		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
 			"Email":       email,
 			"DeleteError": "Invalid password",
@@ -393,12 +416,13 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete user
-	_, err := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE id = $1", userID)
-	if err != nil {
+	if _, err := a.deleteUser(r.Context(), userID, false); err != nil {
+		log.Printf("Error deleting account %d: %v", userID, err) // #nosec G706 -- userID is an integer
 		http.Error(w, "Error deleting account", http.StatusInternalServerError)
 		return
 	}
+	// The user's own activity rows are gone with the account; keep one audit line.
+	slog.Info("Account deleted by its owner", "user_id", userID, "ip", a.GetClientIP(r))
 
 	// Clear this and every other session of the deleted account
 	a.RevokeUserSessions(r.Context(), userID, "")
@@ -412,16 +436,54 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // verifyAccountPassword re-authenticates a signed-in user for a sensitive
-// settings action. It shares the per-account login failure budget, so these
-// forms cannot be used to brute-force the password around the login limits.
-func (a *App) verifyAccountPassword(ctx context.Context, email, password string) bool {
-	acctKey := loginAccountFailureKey(email)
-	if limited, _ := a.reserveAttempts(ctx, loginFailureWindow, []string{acctKey}, []int{loginAccountMaxFailures}); limited {
+// settings action. Failures are counted per user ID, not per email like login:
+// the forms still cannot be used to brute-force the password, and someone
+// hammering the login form with a victim's address cannot lock the victim out
+// of changing their email or deleting their account.
+func (a *App) verifyAccountPassword(ctx context.Context, userID int, email, password string) bool {
+	key := settingsFailureKey(userID)
+	if limited, _ := a.reserveAttempts(ctx, loginFailureWindow, []string{key}, []int{reauthMaxFailures}); limited {
 		return false
 	}
 	if _, err := auth.Login(ctx, email, password); err != nil {
 		return false
 	}
-	a.clearFailures(ctx, acctKey)
+	a.clearFailures(ctx, key)
 	return true
+}
+
+// deleteUser removes an account and deletes, with their data, the teams it
+// leaves without any member: such a team would otherwise stay joinable through
+// its old invite code. With keepAdmins, admin accounts are not deleted. It
+// reports whether a user row was removed.
+func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool, error) {
+	tx, err := a.Pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Collected before the delete: the cascade removes the membership rows.
+	var teamIDs []int32
+	if err := tx.QueryRow(ctx, "SELECT COALESCE(array_agg(team_id), '{}') FROM team_members WHERE user_id = $1", userID).Scan(&teamIDs); err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(ctx, "DELETE FROM users WHERE id = $1 AND (is_admin = FALSE OR NOT $2)", userID, keepAdmins)
+	if err != nil {
+		return false, err
+	}
+	if res.RowsAffected() == 0 {
+		return false, nil
+	}
+	// Lock the team rows first. A join holds a key-share lock on its team until it
+	// commits, so this waits for it and the delete below (a new statement, hence a
+	// new snapshot) sees the new member instead of deleting a team someone just joined.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM teams WHERE id = ANY($1) FOR UPDATE", teamIDs); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM teams t WHERE t.id = ANY($1)
+		AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)`, teamIDs); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
