@@ -68,7 +68,15 @@ func Register(ctx context.Context, email, password string) (string, error) {
 		return "", err
 	}
 
-	_, err = db.Pool.Exec(ctx, "INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)", email, hashedPassword, token, rssToken)
+	// An unverified row is taken over by the newest registration: otherwise anyone
+	// could park an unverified account on someone else's address and the real
+	// owner (the only one who receives the mail) could never register.
+	res, err := db.Pool.Exec(ctx, `INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, email_verify_token = EXCLUDED.email_verify_token
+		WHERE users.is_email_verified = FALSE`, email, hashedPassword, token, rssToken)
+	if err == nil && res.RowsAffected() == 0 {
+		return "", ErrConflict
+	}
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
@@ -188,6 +196,7 @@ func Login(ctx context.Context, email, password string) (*models.User, error) {
 		targetHash = dummyHash
 	} else {
 		targetHash = user.PasswordHash
+		user.TOTPSecret = security.OpenSecret(user.TOTPSecret)
 	}
 
 	// Always perform the comparison to prevent timing side-channels
@@ -236,6 +245,7 @@ func InitAdminWithReset(ctx context.Context, email, password, totpSecret string,
 	if err != nil {
 		return err
 	}
+	totpSecret = security.SealSecret(totpSecret)
 
 	if forceReset {
 		slog.Warn("ADMIN_FORCE_RESET is set: overwriting admin password and TOTP secret from environment")
@@ -299,7 +309,7 @@ func ChangePassword(ctx context.Context, userID int, currentPassword, newPasswor
 		if verifyTOTP == nil {
 			return errors.New("invalid TOTP code")
 		}
-		ok, err := verifyTOTP(secret)
+		ok, err := verifyTOTP(security.OpenSecret(secret))
 		if err != nil {
 			return err
 		}
@@ -409,4 +419,39 @@ func ConfirmEmailChange(ctx context.Context, token string) (bool, string, int, e
 	}
 
 	return false, "", userID, nil
+}
+
+// EncryptLegacyTOTPSecrets seals TOTP secrets that were stored in plaintext by
+// versions before encryption at rest. It runs at startup and is a no-op once
+// every row is sealed, or when ENCRYPTION_KEY is unset.
+func EncryptLegacyTOTPSecrets(ctx context.Context) error {
+	rows, err := db.Pool.Query(ctx, "SELECT id, totp_secret FROM users WHERE COALESCE(totp_secret, '') <> '' AND totp_secret NOT LIKE 'enc:v1:%'")
+	if err != nil {
+		return err
+	}
+	legacy := map[int]string{}
+	for rows.Next() {
+		var id int
+		var secret string
+		if err := rows.Scan(&id, &secret); err != nil {
+			rows.Close()
+			return err
+		}
+		legacy[id] = secret
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, secret := range legacy {
+		sealed := security.SealSecret(secret)
+		if !security.IsSealed(sealed) {
+			return nil // no key configured: nothing to do
+		}
+		// Guarded on the old value so a concurrent re-enrolment is not overwritten.
+		if _, err := db.Pool.Exec(ctx, "UPDATE users SET totp_secret = $1 WHERE id = $2 AND totp_secret = $3", sealed, id, secret); err != nil {
+			return err
+		}
+	}
+	return nil
 }

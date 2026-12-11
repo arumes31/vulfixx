@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
+	"strings"
 )
 
 var (
@@ -94,4 +96,40 @@ func Decrypt(cipherTextStr string) (string, error) {
 	}
 
 	return string(plainTextBytes), nil
+}
+
+// sealedPrefix marks a value encrypted by SealSecret. Base32 TOTP secrets never
+// contain ':', so legacy plaintext rows cannot be mistaken for sealed ones.
+const sealedPrefix = "enc:v1:"
+
+// IsSealed reports whether stored was written by SealSecret.
+func IsSealed(stored string) bool { return strings.HasPrefix(stored, sealedPrefix) }
+
+// SealSecret encrypts a secret for storage at rest. Without ENCRYPTION_KEY
+// (development and tests only; production refuses to start without it) the
+// value is stored as-is.
+func SealSecret(plain string) string {
+	if plain == "" || os.Getenv("ENCRYPTION_KEY") == "" {
+		return plain
+	}
+	enc, err := Encrypt(plain)
+	if err != nil {
+		slog.Error("Failed to encrypt secret; storing nothing", "error", err)
+		return ""
+	}
+	return sealedPrefix + enc
+}
+
+// OpenSecret reverses SealSecret and passes legacy plaintext through. A sealed
+// value that cannot be decrypted yields "", so callers fail closed.
+func OpenSecret(stored string) string {
+	if !IsSealed(stored) {
+		return stored
+	}
+	plain, err := Decrypt(strings.TrimPrefix(stored, sealedPrefix))
+	if err != nil {
+		slog.Error("Failed to decrypt stored secret (was ENCRYPTION_KEY changed?)", "error", err)
+		return ""
+	}
+	return plain
 }

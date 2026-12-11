@@ -120,6 +120,7 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		var isTOTPEnabled bool
 		var secret string
 		err := a.Pool.QueryRow(r.Context(), "SELECT is_totp_enabled, COALESCE(totp_secret, '') FROM users WHERE id = $1", preAuthUserID).Scan(&isTOTPEnabled, &secret)
+		secret = security.OpenSecret(secret)
 		if err != nil {
 			log.Printf("DB error fetching TOTP secret: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -615,10 +616,33 @@ func (a *App) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
-func (a *App) VerifyEmailHandler(w http.ResponseWriter, r *http.Request) {
+// confirmLinkToken handles the GET half of an emailed link: it renders a page
+// whose button POSTs the token back, and returns "" so the caller stops. Mail
+// gateways and link scanners prefetch URLs, so a GET must never consume a token.
+// On POST it returns the submitted token.
+func (a *App) confirmLinkToken(w http.ResponseWriter, r *http.Request, postURL, prompt string) string {
 	token := r.URL.Query().Get("token")
+	if r.Method == http.MethodPost {
+		token = r.FormValue("token")
+	}
 	if token == "" {
 		http.Error(w, "Missing token", http.StatusBadRequest)
+		return ""
+	}
+	if r.Method != http.MethodPost {
+		a.RenderTemplate(w, r, "confirm_action.html", map[string]interface{}{
+			"PostURL": postURL,
+			"Prompt":  prompt,
+			"Token":   token,
+		})
+		return ""
+	}
+	return token
+}
+
+func (a *App) VerifyEmailHandler(w http.ResponseWriter, r *http.Request) {
+	token := a.confirmLinkToken(w, r, "/verify-email", "Confirm that you want to verify this email address.")
+	if token == "" {
 		return
 	}
 
@@ -632,9 +656,8 @@ func (a *App) VerifyEmailHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) ConfirmEmailChangeHandler(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
+	token := a.confirmLinkToken(w, r, "/confirm-email-change", "Confirm the change of this account's email address.")
 	if token == "" {
-		http.Error(w, "Missing token", http.StatusBadRequest)
 		return
 	}
 
@@ -657,7 +680,7 @@ func (a *App) ConfirmEmailChangeHandler(w http.ResponseWriter, r *http.Request) 
 func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 	if a.Redis != nil {
 		clientIP := a.GetClientIP(r)
-		redisKey := fmt.Sprintf("captcha_limit:%s", clientIP)
+		redisKey := fmt.Sprintf("captcha_limit:%s", rateLimitSubject(clientIP))
 		count, err := a.Redis.Incr(r.Context(), redisKey).Result()
 		if err == nil {
 			if count == 1 {

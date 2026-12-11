@@ -240,6 +240,10 @@ func TestDashboardHandler_TeamView(t *testing.T) {
 		req.AddCookie(cookie)
 	}
 
+	// 0. Membership re-check for the session's team
+	mock.ExpectQuery("SELECT EXISTS\\(SELECT 1 FROM team_members").WithArgs(teamID, userID).
+		WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
+
 	// 1. Consolidated Metrics
 	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
 		WithArgs(userID, teamID).

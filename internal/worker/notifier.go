@@ -165,8 +165,31 @@ func getSeverityInfo(score float64) (string, string) {
 	return "Low", "#00cc66"
 }
 
+// chatEscaper neutralises Slack mrkdwn control characters (<!channel>, <url|label>)
+// and Teams markdown links in feed-supplied text: CVE descriptions are written by
+// third parties and must not ping channels or disguise links inside an alert.
+var chatEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "(", "]", ")")
+
+// chatTextLimit leaves room for the severity/asset prefix inside Slack's
+// 3000-character section limit.
+const chatTextLimit = 2500
+
+// chatText escapes s and bounds the escaped result, never cutting an escape in half.
+func chatText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		piece := chatEscaper.Replace(string(r))
+		if b.Len()+len(piece) > chatTextLimit {
+			break
+		}
+		b.WriteString(piece)
+	}
+	return b.String()
+}
+
 func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
 	_ = color // For future use in Slack attachments
+	desc := chatText(cve.Description)
 	payload := map[string]interface{}{
 		"blocks": []interface{}{
 			map[string]interface{}{
@@ -180,7 +203,7 @@ func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *mod
 				"type": "section",
 				"text": map[string]interface{}{
 					"type": "mrkdwn",
-					"text": fmt.Sprintf("*Severity:* %.1f\n*Asset:* %s\n\n%s", cve.CVSSScore, asset, cve.Description),
+					"text": fmt.Sprintf("*Severity:* %.1f\n*Asset:* %s\n\n%s", cve.CVSSScore, chatEscaper.Replace(truncateRunes(asset, 80)), desc),
 				},
 			},
 			map[string]interface{}{
@@ -207,6 +230,7 @@ func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *mod
 func (w *Worker) sendTeamsAlert(ctx context.Context, webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
 	_ = asset
 	_ = color
+	desc := chatText(cve.Description)
 	payload := map[string]interface{}{
 		"type": "message",
 		"attachments": []interface{}{
@@ -216,7 +240,7 @@ func (w *Worker) sendTeamsAlert(ctx context.Context, webhookURL string, cve *mod
 					"type": "AdaptiveCard",
 					"body": []interface{}{
 						map[string]interface{}{"type": "TextBlock", "text": "Security Alert: " + cve.CVEID, "weight": "bolder", "size": "medium"},
-						map[string]interface{}{"type": "TextBlock", "text": cve.Description, "wrap": true},
+						map[string]interface{}{"type": "TextBlock", "text": desc, "wrap": true},
 					},
 					"actions": []interface{}{
 						map[string]interface{}{
@@ -467,6 +491,8 @@ func decryptWebhookURL(stored string) string {
 	if strings.HasPrefix(stored, "http://") || strings.HasPrefix(stored, "https://") {
 		return stored
 	}
+	// Typically a rotated SESSION_KEY: say so instead of silently dropping the channel.
+	slog.Warn("Stored webhook URL cannot be decrypted; channel skipped until the monitor is saved again", "error", err)
 	return ""
 }
 

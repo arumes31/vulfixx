@@ -100,9 +100,7 @@ func TestAdminDeleteUserHandler(t *testing.T) {
 			userID:        1,
 			csrfInSession: "correct",
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("DELETE FROM users WHERE id =").
-					WithArgs(2).
-					WillReturnResult(pgxmock.NewResult("DELETE", 1))
+				expectDeleteUser(mock, 2, true, 1, nil)
 				mock.ExpectExec("INSERT INTO user_activity_logs").
 					WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
@@ -170,9 +168,7 @@ func TestAdminDeleteUserHandler(t *testing.T) {
 			userID:        1,
 			csrfInSession: "correct",
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("DELETE FROM users WHERE id =").
-					WithArgs(2).
-					WillReturnError(errors.New("db error"))
+				expectDeleteUser(mock, 2, true, 0, errors.New("db error"))
 			},
 			expectedStatus: http.StatusInternalServerError,
 		},
@@ -183,9 +179,7 @@ func TestAdminDeleteUserHandler(t *testing.T) {
 			userID:        1,
 			csrfInSession: "correct",
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectExec("DELETE FROM users WHERE id =").
-					WithArgs(2).
-					WillReturnResult(pgxmock.NewResult("DELETE", 0))
+				expectDeleteUser(mock, 2, true, 0, nil)
 			},
 			expectedStatus: http.StatusNotFound,
 		},
@@ -247,7 +241,7 @@ func TestAdminDeleteUser_RevokesSessions(t *testing.T) {
 	app.Redis.Set(ctx, "vulfixx_session:victim-sid", "data", time.Hour)
 	app.Redis.ZAdd(ctx, "user_sessions:2", redis.Z{Score: 1, Member: "victim-sid"})
 
-	mock.ExpectExec("DELETE FROM users WHERE id =").WithArgs(2).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+	expectDeleteUser(mock, 2, true, 1, nil)
 	mock.ExpectExec("INSERT INTO user_activity_logs").
 		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))

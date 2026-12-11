@@ -183,11 +183,29 @@ func LoadConfig() error {
 			missingFields = append(missingFields, "WebhookSecret")
 		}
 	}
+	if os.Getenv("ENCRYPTION_KEY") == "" {
+		// Without it TOTP secrets would be stored in plaintext.
+		missingFields = append(missingFields, "EncryptionKey")
+	}
 	if len(missingFields) > 0 {
 		if appEnv != "development" {
 			return fmt.Errorf("the following required fields are not set in production mode: %s", strings.Join(missingFields, ", "))
 		} else {
 			logPrintf("Warning: the following sensitive fields are empty in development mode: %s", strings.Join(missingFields, ", "))
+		}
+	}
+
+	// The values shipped in .env.example are public: a deployment that kept one
+	// would sign webhooks and sessions with a key anyone can read on GitHub.
+	if appEnv != "development" {
+		for name, val := range map[string]string{
+			"DB_PASSWORD": AppConfig.DBPassword, "SESSION_KEY": AppConfig.SessionKey,
+			"WEBHOOK_SECRET": AppConfig.WebhookSecret, "ADMIN_PASSWORD": AppConfig.AdminPassword,
+			"ADMIN_TOTP_SECRET": AppConfig.AdminTOTPSecret, "ENCRYPTION_KEY": os.Getenv("ENCRYPTION_KEY"),
+		} {
+			if isPlaceholder(val) {
+				return fmt.Errorf("%s still holds the placeholder from .env.example; set a real secret", name)
+			}
 		}
 	}
 
@@ -270,4 +288,10 @@ func generateRandomKey(n int) (string, error) {
 		return "", fmt.Errorf("failed to generate random key: %w", err)
 	}
 	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+// isPlaceholder reports whether val is one of the example values from .env.example.
+func isPlaceholder(val string) bool {
+	v := strings.ToLower(val)
+	return strings.Contains(v, "change-me") || strings.Contains(v, "replace-with") || strings.Contains(v, "your_totp_secret")
 }

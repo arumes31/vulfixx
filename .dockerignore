@@ -12,3 +12,10 @@ scratch
 logs
 *.diff
 *.log
+.env
+.env.*
+!.env.example
+*.ps1
+*.exe
+graphify-out
+bench_results

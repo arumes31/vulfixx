@@ -588,9 +588,8 @@ func (w *Worker) storeAdvisoryNews(ctx context.Context, feed AdvisoryFeed, items
 		// time and silently drop a legitimately older advisory.
 
 		summary := stripHTMLTags(item.Description)
-		if len(summary) > advisoryNewsSummaryLimit {
-			summary = summary[:advisoryNewsSummaryLimit]
-		}
+		// By rune: a byte cut can split a character and Postgres rejects the batch.
+		summary = truncateRunes(summary, advisoryNewsSummaryLimit)
 
 		cves := slices.Compact(slices.Sorted(slices.Values(
 			cveRegex.FindAllString(title+" "+item.Description, -1))))
@@ -628,5 +627,15 @@ func (w *Worker) pruneAdvisoryNews(ctx context.Context) {
 	if _, err := w.Pool.Exec(ctx,
 		`DELETE FROM advisory_news WHERE published_at < $1`, cutoff); err != nil {
 		slog.Error("Worker: [ERROR] Failed to prune advisory news", "error", err)
+	}
+	// Personal data with a promised lifetime: activity rows carry login IPs and
+	// user agents and are stamped with retention_expires_at (90 days) on insert.
+	for _, q := range []string{
+		`DELETE FROM user_activity_logs WHERE retention_expires_at < now()`,
+		`DELETE FROM notification_delivery_logs WHERE delivery_time < now() - interval '90 days'`,
+	} {
+		if _, err := w.Pool.Exec(ctx, q); err != nil {
+			slog.Error("Worker: [ERROR] Failed to prune expired logs", "error", err)
+		}
 	}
 }

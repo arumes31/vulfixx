@@ -403,3 +403,16 @@ func TestSettingsPasswordCheck_RespectsAccountLockout(t *testing.T) {
 		})
 	}
 }
+
+// An undecryptable stored secret becomes "". Codes for an empty HMAC key can be
+// computed by anyone, so it must never validate.
+func TestMatchTOTPCounterRejectsEmptySecret(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	code, err := totp.GenerateCodeCustom("", now, totpValidateOpts)
+	if err != nil {
+		t.Skip("library refuses empty secrets")
+	}
+	if _, ok := matchTOTPCounter(code, "", now); ok {
+		t.Error("a code for the empty secret was accepted")
+	}
+}

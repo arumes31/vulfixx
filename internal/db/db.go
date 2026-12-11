@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,21 @@ var (
 	}
 )
 
+// dsnQuoter escapes a value for a single-quoted libpq keyword/value pair.
+var dsnQuoter = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+
+// keywordDSN quotes every value: an unquoted password containing a space or a
+// quote would break the string or smuggle in extra connection keywords.
+func keywordDSN(host, port, user, password, name, sslMode string) string {
+	var b strings.Builder
+	for _, kv := range [][2]string{{"host", host}, {"port", port}, {"user", user}, {"password", password}, {"dbname", name}, {"sslmode", sslMode}} {
+		if kv[1] != "" {
+			b.WriteString(kv[0] + "='" + dsnQuoter.Replace(kv[1]) + "' ")
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func InitDB() error {
 	sslMode := os.Getenv("DB_SSLMODE")
 	if sslMode == "" {
@@ -44,8 +60,7 @@ func InitDB() error {
 	dbPort := os.Getenv("DB_PORT")
 	slog.Info("Connecting to primary database...", "host", dbHost, "port", dbPort, "ssl", sslMode)
 
-	dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		dbHost, dbPort, os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME"), sslMode)
+	dsn := keywordDSN(dbHost, dbPort, os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME"), sslMode)
 
 	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -96,8 +111,7 @@ func InitDB() error {
 			replicaName = os.Getenv("DB_NAME")
 		}
 
-		replicaDSN := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-			replicaHost, replicaPort, replicaUser, replicaPassword, replicaName, sslMode)
+		replicaDSN := keywordDSN(replicaHost, replicaPort, replicaUser, replicaPassword, replicaName, sslMode)
 
 		replicaConfig, err := pgxpool.ParseConfig(replicaDSN)
 		if err != nil {

@@ -29,7 +29,7 @@ func (r *assetRepo) ListAssets(ctx context.Context, userID int) ([]models.AssetW
 		FROM assets a
 		LEFT JOIN asset_keywords ak ON a.id = ak.asset_id
 		LEFT JOIN teams t ON a.team_id = t.id
-		WHERE a.user_id = $1 OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
+		WHERE (a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
 		GROUP BY a.id, t.id, t.name
 		ORDER BY a.created_at DESC
 	`, userID)
@@ -125,7 +125,9 @@ func (r *assetRepo) CreateAsset(ctx context.Context, userID int, teamID *int, na
 }
 
 func (r *assetRepo) DeleteAsset(ctx context.Context, assetID int, userID int) (int64, error) {
-	commandTag, err := r.pool.Exec(ctx, "DELETE FROM assets WHERE id = $1 AND (user_id = $2 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $2 AND role IN ('owner', 'admin')))", assetID, userID)
+	commandTag, err := r.pool.Exec(ctx, `DELETE FROM assets WHERE id = $1 AND (
+			(user_id = $2 AND (team_id IS NULL OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $2)))
+			OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $2 AND role IN ('owner', 'admin')))`, assetID, userID)
 	if err != nil {
 		return 0, err
 	}

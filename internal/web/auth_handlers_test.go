@@ -44,7 +44,7 @@ func TestConfirmEmailChangeHandler(t *testing.T) {
 		mock.ExpectQuery("SELECT user_id, new_email").WithArgs("invalid").WillReturnError(pgx.ErrNoRows)
 		mock.ExpectRollback()
 
-		req, _ := http.NewRequest("GET", "/confirm-email-change?token=invalid", nil)
+		req := confirmPost("/confirm-email-change", "invalid")
 		rr := httptest.NewRecorder()
 		app.ConfirmEmailChangeHandler(rr, req)
 		if rr.Code != http.StatusBadRequest {
@@ -67,7 +67,7 @@ func TestConfirmEmailChangeHandler(t *testing.T) {
 
 		mock.ExpectExec("INSERT INTO user_activity_logs").WithArgs(userID, "email_change", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
-		req, _ := http.NewRequest("GET", "/confirm-email-change?token="+token, nil)
+		req := confirmPost("/confirm-email-change", token)
 		rr := httptest.NewRecorder()
 		app.ConfirmEmailChangeHandler(rr, req)
 		if rr.Code != http.StatusOK {
@@ -235,14 +235,18 @@ func TestVerifyEmailHandler(t *testing.T) {
 	db.Pool = mock
 	defer func() { db.Pool = oldPool }()
 
+	// A GET (what a mail scanner sends) only renders the confirmation page: the
+	// mock has no expectation yet, so any database call here fails the test.
+	getRR := httptest.NewRecorder()
+	app.VerifyEmailHandler(getRR, httptest.NewRequest("GET", "/verify-email?token=valid-token", nil))
+	if getRR.Code != http.StatusOK || !strings.Contains(getRR.Body.String(), `action="/verify-email"`) {
+		t.Fatalf("GET should render the confirmation form, got %d", getRR.Code)
+	}
+
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
 		WithArgs("valid-token").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-
-	req, err := http.NewRequest("GET", "/verify-email?token=valid-token", nil)
-	if err != nil {
-		t.Fatalf("failed to create request: %v", err)
-	}
+	req := confirmPost("/verify-email", "valid-token")
 
 	rr := httptest.NewRecorder()
 	app.VerifyEmailHandler(rr, req)
@@ -444,4 +448,11 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 			t.Errorf("unmet expectations: %v", err)
 		}
 	})
+}
+
+// confirmPost builds the POST a confirmation page sends for an emailed token.
+func confirmPost(path, token string) *http.Request {
+	req := httptest.NewRequest("POST", path, strings.NewReader(url.Values{"token": {token}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return req
 }

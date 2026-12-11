@@ -97,19 +97,19 @@ func (a *App) AdminDeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE id = $1 AND is_admin = FALSE", id)
+	deleted, err := a.deleteUser(r.Context(), id, true)
 	if err != nil {
 		log.Printf("Failed to delete user %d: %v", id, err)
 		http.Error(w, "Failed to delete user", http.StatusInternalServerError)
 		return
 	}
 
-	if res.RowsAffected() > 0 {
+	if deleted {
 		a.RevokeUserSessions(r.Context(), id, "")
 		a.LogActivity(r.Context(), currentUserID, "user_delete", "Deleted user ID "+strconv.Itoa(id), a.GetClientIP(r), r.UserAgent())
 	}
 
-	if res.RowsAffected() == 0 {
+	if !deleted {
 		http.Error(w, "User not found or cannot be deleted", http.StatusNotFound)
 		return
 	}

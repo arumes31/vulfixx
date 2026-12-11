@@ -26,6 +26,39 @@ type ProductResult struct {
 	Version string `json:"version"`
 }
 
+// Model output is untrusted (a CVE description can carry a prompt injection) and
+// is stored and rendered later, so its size is bounded here, once, for every provider.
+const (
+	maxProducts   = 50
+	maxFieldLen   = 255
+	maxVersionLen = 1000
+)
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// clip shortens raw model output for error messages and logs.
+func clip(s string) string { return clipRunes(s, 500) }
+
+func boundProducts(ps []ProductResult) []ProductResult {
+	if len(ps) > maxProducts {
+		ps = ps[:maxProducts]
+	}
+	for i := range ps {
+		ps[i].Vendor = clipRunes(ps[i].Vendor, maxFieldLen)
+		ps[i].Product = clipRunes(ps[i].Product, maxFieldLen)
+		// Dropped, not cut: a truncated "< 100" would read "< 1".
+		if len([]rune(ps[i].Version)) > maxVersionLen {
+			ps[i].Version = ""
+		}
+	}
+	return ps
+}
+
 type ExtractionResponse struct {
 	Products []ProductResult `json:"products"`
 }
@@ -352,7 +385,7 @@ func ExtractVendorProduct(ctx context.Context, description string, references []
 				case <-ctx.Done():
 				}
 			}
-			return results, nil
+			return boundProducts(results), nil
 		}
 
 		// Check for rate limits to trigger cooldown
@@ -570,7 +603,7 @@ func extractWithOllama(ctx context.Context, endpoint, model, description string)
 
 	var res ExtractionResponse
 	if err := json.Unmarshal([]byte(ollamaResp.Response), &res); err != nil {
-		return nil, fmt.Errorf("failed to parse ollama json response: %w, text: %s", err, ollamaResp.Response)
+		return nil, fmt.Errorf("failed to parse ollama json response: %w, text: %s", err, clip(ollamaResp.Response))
 	}
 
 	return res.Products, nil
@@ -684,7 +717,7 @@ func extractWithMistral(ctx context.Context, apiKey, model, endpoint, descriptio
 
 			var res ExtractionResponse
 			if err := json.Unmarshal([]byte(content), &res); err != nil {
-				return nil, fmt.Errorf("failed to parse mistral json: %w (content: %s)", err, content), false
+				return nil, fmt.Errorf("failed to parse mistral json: %w (content: %s)", err, clip(content)), false
 			}
 
 			return res.Products, nil, false
@@ -775,7 +808,7 @@ func extractWithOpenAI(ctx context.Context, apiKey, model, endpoint, description
 
 	var res ExtractionResponse
 	if err := json.Unmarshal([]byte(content), &res); err != nil {
-		return nil, fmt.Errorf("failed to parse openai json: %w (content: %s)", err, content)
+		return nil, fmt.Errorf("failed to parse openai json: %w (content: %s)", err, clip(content))
 	}
 
 	return res.Products, nil
