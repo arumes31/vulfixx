@@ -410,7 +410,7 @@ func (w *Worker) scrapeFortiGuardAdvisory(ctx context.Context, url string) (*For
 	}
 
 	// Parse HTML with goquery
-	doc, err := goquery.NewDocumentFromReader(resp.Body)
+	doc, err := goquery.NewDocumentFromReader(io.LimitReader(resp.Body, maxHTTPBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse FortiGuard advisory HTML: %w", err)
 	}

@@ -178,9 +178,7 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
-		mock.ExpectExec("DELETE FROM users WHERE id = \\$1").
-			WithArgs(userID).
-			WillReturnError(fmt.Errorf("db error"))
+		expectDeleteUser(mock, userID, false, 0, fmt.Errorf("db error"))
 
 		rr := httptest.NewRecorder()
 		app.DeleteAccountHandler(rr, req)
@@ -221,9 +219,7 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
-		mock.ExpectExec("DELETE FROM users WHERE id = \\$1").
-			WithArgs(userID).
-			WillReturnResult(pgxmock.NewResult("DELETE", 1))
+		expectDeleteUser(mock, userID, false, 1, nil)
 
 		rr := httptest.NewRecorder()
 		app.DeleteAccountHandler(rr, req)
@@ -282,9 +278,7 @@ func TestDeleteAccountHandler(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
-		mock.ExpectExec("DELETE FROM users WHERE id = \\$1").
-			WithArgs(userID).
-			WillReturnResult(pgxmock.NewResult("DELETE", 1))
+		expectDeleteUser(mock, userID, false, 1, nil)
 
 		rr := httptest.NewRecorder()
 		app.DeleteAccountHandler(rr, req)
@@ -336,4 +330,26 @@ func TestDeleteAccountHandler(t *testing.T) {
 			t.Errorf("expected 'Invalid password' error in body")
 		}
 	})
+}
+
+// expectDeleteUser sets up the statements App.deleteUser runs. deleted is the
+// row count of the user delete; delErr makes that delete fail instead.
+func expectDeleteUser(mock pgxmock.PgxPoolIface, userID int, keepAdmins bool, deleted int64, delErr error) {
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT COALESCE\\(array_agg\\(team_id\\)").WithArgs(userID).
+		WillReturnRows(pgxmock.NewRows([]string{"team_ids"}).AddRow([]int32{7}))
+	del := mock.ExpectExec("DELETE FROM users WHERE id =").WithArgs(userID, keepAdmins)
+	if delErr != nil {
+		del.WillReturnError(delErr)
+		mock.ExpectRollback()
+		return
+	}
+	del.WillReturnResult(pgxmock.NewResult("DELETE", deleted))
+	if deleted == 0 {
+		mock.ExpectRollback()
+		return
+	}
+	mock.ExpectExec("DELETE FROM teams").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("DELETE", 0))
+	mock.ExpectExec("UPDATE team_members").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+	mock.ExpectCommit()
 }

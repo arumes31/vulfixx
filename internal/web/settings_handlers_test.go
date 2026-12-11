@@ -441,9 +441,7 @@ func TestSettingsHandlers_Detailed(t *testing.T) {
 			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 				AddRow(userID, "user@example.com", hashedPassword, true, false, "", false))
 
-		mock.ExpectExec("DELETE FROM users WHERE id = \\$1").
-			WithArgs(userID).
-			WillReturnError(fmt.Errorf("db error"))
+		expectDeleteUser(mock, userID, false, 0, fmt.Errorf("db error"))
 
 		rr := httptest.NewRecorder()
 		app.DeleteAccountHandler(rr, req)

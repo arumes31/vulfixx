@@ -10,13 +10,15 @@
                 Are you sure you want to mute alerts for the keyword <span class="text-primary font-bold">'{{.Keyword}}'</span>?
             {{else if eq .Action "acknowledge"}}
                 Are you sure you want to acknowledge the alert for <span class="text-primary font-bold">CVE-{{.CVEID}}</span>?
+            {{else if .Prompt}}
+                {{.Prompt}}
             {{else}}
                 Are you sure you want to proceed with this action?
             {{end}}
         </p>
     </div>
 
-    <form action="/alert-action" method="POST" class="space-y-4">
+    <form action="{{if .PostURL}}{{.PostURL}}{{else}}/alert-action{{end}}" method="POST" class="space-y-4">
         {{.CSRFField}}
         <input type="hidden" name="action" value="{{.Action}}">
         <input type="hidden" name="keyword" value="{{.Keyword}}">

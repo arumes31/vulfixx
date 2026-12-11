@@ -71,7 +71,7 @@ func (a *App) TeamsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "GET" {
+	if r.Method != http.MethodPost {
 		http.Redirect(w, r, "/teams", http.StatusFound)
 		return
 	}
@@ -105,6 +105,17 @@ func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 
+	// Not locked: two concurrent creates can exceed the cap by one, which is harmless.
+	var owned int
+	if err := tx.QueryRow(r.Context(), "SELECT COUNT(*) FROM team_members WHERE user_id = $1 AND role = 'owner'", userID).Scan(&owned); err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+	if owned >= maxOwnedTeams {
+		a.SendResponse(w, r, false, "", "", fmt.Sprintf("Team limit reached (max %d teams per user)", maxOwnedTeams))
+		return
+	}
+
 	var teamID int
 	err = tx.QueryRow(r.Context(), "INSERT INTO teams (name, invite_code) VALUES ($1, $2) RETURNING id", name, inviteCode).Scan(&teamID)
 	if err != nil {
@@ -133,7 +144,7 @@ func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) JoinTeamHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "GET" {
+	if r.Method != http.MethodPost {
 		http.Redirect(w, r, "/teams", http.StatusFound)
 		return
 	}

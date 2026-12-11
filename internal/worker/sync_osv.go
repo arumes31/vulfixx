@@ -279,8 +279,9 @@ func buildVersionString(ranges []osvRange, versions []string) string {
 func enrichCVEWithOSVData(cve *models.CVE, osvData *osvResponse) bool {
 	changed := false
 	for _, aff := range osvData.Affected {
-		vendor := aff.Package.Ecosystem
-		product := aff.Package.Name
+		// Bounded like the NVD path: an over-long name would abort the whole batch.
+		vendor := truncateRunes(aff.Package.Ecosystem, maxNameLen)
+		product := truncateRunes(aff.Package.Name, maxNameLen)
 
 		versionStr := buildVersionString(aff.Ranges, aff.Versions)
 

@@ -59,6 +59,14 @@ func (a *App) DashboardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	activeTeamID, _ := a.GetActiveTeamID(r)
+	// The session's team can be stale (the user left the team in another session):
+	// re-check membership before any team status or note is read.
+	if activeTeamID > 0 {
+		var isMember bool
+		if err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember); err != nil || !isMember {
+			activeTeamID = 0
+		}
+	}
 	filters := a.parseDashboardFilters(r)
 	whereClause, args, argIdx, statusJoinCond, notesJoinCond := a.buildDashboardWhereClause(filters, userID, activeTeamID)
 
@@ -603,7 +611,7 @@ func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
 			SELECT a.name, COALESCE(array_agg(ak.keyword) FILTER (WHERE ak.keyword IS NOT NULL), '{}')
 			FROM assets a
 			LEFT JOIN asset_keywords ak ON a.id = ak.asset_id
-			WHERE a.user_id = $1 OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
+			WHERE (a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
 			GROUP BY a.id, a.name
 		`, userID)
 		if err == nil {

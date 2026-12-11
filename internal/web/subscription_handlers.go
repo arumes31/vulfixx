@@ -163,6 +163,7 @@ func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 			if err := json.NewDecoder(r.Body).Decode(&jsonData); err != nil {
 				a.SendResponse(w, r, false, "", "", "Error decoding JSON")
 				return
@@ -354,6 +355,7 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		FilterLogic       *string `json:"filter_logic"`
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := json.NewDecoder(r.Body).Decode(&jsonData); err != nil {
 		a.SendResponse(w, r, false, "", "", "Error decoding JSON")
 		return

@@ -793,7 +793,7 @@
                 if (!link || !link.href) return;
 
                 // Ignore external links, downloads, and hash links
-                if (!link.href.startsWith(window.location.origin)) return;
+                if (new URL(link.href, window.location.href).origin !== window.location.origin) return;
                 if (link.hasAttribute('download') || link.target === '_blank' || link.getAttribute('href').startsWith('#')) return;
 
                 // Ignore special protocols

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hibiken/asynq"
@@ -19,6 +20,37 @@ import (
 )
 
 var regexCache sync.Map
+
+// regexCacheLen bounds regexCache: patterns come from users, and a cache that
+// never evicts lets one account grow the process until it is OOM-killed.
+var regexCacheLen atomic.Int64
+
+const maxRegexCacheEntries = 5000
+
+func cacheRegex(pattern string, re *regexp.Regexp) {
+	if regexCacheLen.Load() >= maxRegexCacheEntries {
+		return // still correct, just compiled again next time
+	}
+	if _, loaded := regexCache.LoadOrStore(pattern, re); !loaded {
+		regexCacheLen.Add(1)
+	}
+}
+
+// maxRepeatBudget caps the summed counted repetition (a{n}, a{n,m}) of one
+// pattern. RE2 expands counted repeats, so "a{1000}" x 280 fits in 2000 chars
+// yet compiles to megabytes and takes about a second of CPU.
+const maxRepeatBudget = 200
+
+func repeatCost(re *syntax.Regexp) int {
+	cost := 0
+	if re.Op == syntax.OpRepeat {
+		cost = max(re.Min, re.Max)
+	}
+	for _, sub := range re.Sub {
+		cost += repeatCost(sub)
+	}
+	return cost
+}
 
 func getKeywordRegex(keyword string) *regexp.Regexp {
 	// \b only works next to a word character; "C++" or ".NET" would never match otherwise.
@@ -33,7 +65,7 @@ func getKeywordRegex(keyword string) *regexp.Regexp {
 		return val.(*regexp.Regexp)
 	}
 	re := regexp.MustCompile(pattern)
-	regexCache.Store(pattern, re)
+	cacheRegex(pattern, re)
 	return re
 }
 
@@ -63,9 +95,13 @@ func getPatternRegex(pattern string) (*regexp.Regexp, error) {
 		return nil, fmt.Errorf("regex pattern has nested quantifiers (ReDoS risk): %s", pattern)
 	}
 
+	if repeatCost(sre) > maxRepeatBudget {
+		return nil, fmt.Errorf("regex pattern repeats too much (counted repetitions may total at most %d)", maxRepeatBudget)
+	}
+
 	re, err := regexp.Compile(pattern)
 	if err == nil {
-		regexCache.Store(pattern, re)
+		cacheRegex(pattern, re)
 	}
 	return re, err
 }
@@ -468,7 +504,9 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 	// 21. Alert Flood Protection (Rate limiting per user/hour)
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
 	count, _ := w.Redis.Incr(ctx, floodKey).Result()
-	if count == 1 {
+	// The second condition heals a counter whose Expire was lost (Redis error or
+	// crash between the two calls); without it that user would be throttled forever.
+	if count == 1 || (count > 50 && w.Redis.TTL(ctx, floodKey).Val() < 0) {
 		w.Redis.Expire(ctx, floodKey, 1*time.Hour)
 	}
 	if count > 50 { // Max 50 alerts per hour

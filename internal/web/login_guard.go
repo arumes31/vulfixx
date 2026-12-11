@@ -26,7 +26,14 @@ const (
 	loginAccountMaxFailures = 10
 	// totpAccountMaxFailures caps failed second-factor attempts per account.
 	totpAccountMaxFailures = 5
-	loginFailureWindow     = 15 * time.Minute
+	// reauthMaxFailures caps failed password/TOTP re-authentication attempts of a
+	// signed-in user on the settings forms.
+	reauthMaxFailures = 5
+	// emailChangeMaxPerHour caps confirmation mails one user can trigger.
+	emailChangeMaxPerHour = 3
+	// maxOwnedTeams caps teams one user can create (team names are globally unique).
+	maxOwnedTeams      = 10
+	loginFailureWindow = 15 * time.Minute
 	// preAuthMaxAttempts bounds TOTP guesses within one pre-auth session; once
 	// exceeded the user has to re-enter the password.
 	preAuthMaxAttempts = 5
@@ -70,6 +77,10 @@ func loginIPFailureKey(clientIP string) string {
 func loginAccountFailureKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
 	return "login_failures_acct:" + hex.EncodeToString(sum[:])
+}
+
+func reauthFailureKey(userID int) string {
+	return fmt.Sprintf("reauth_failures:%d", userID)
 }
 
 func totpAccountFailureKey(userID int) string {

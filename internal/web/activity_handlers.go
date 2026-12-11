@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -120,6 +121,13 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Each stream holds a dedicated Redis connection: cap them per user.
+	if !sseAcquire(userID) {
+		http.Error(w, "Too many open activity streams", http.StatusTooManyRequests)
+		return
+	}
+	defer sseRelease(userID)
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -171,5 +179,30 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg.Payload)
 			flusher.Flush()
 		}
+	}
+}
+
+const maxSSEStreamsPerUser = 3
+
+var (
+	sseMu      sync.Mutex
+	sseStreams = map[int]int{}
+)
+
+func sseAcquire(userID int) bool {
+	sseMu.Lock()
+	defer sseMu.Unlock()
+	if sseStreams[userID] >= maxSSEStreamsPerUser {
+		return false
+	}
+	sseStreams[userID]++
+	return true
+}
+
+func sseRelease(userID int) {
+	sseMu.Lock()
+	defer sseMu.Unlock()
+	if sseStreams[userID]--; sseStreams[userID] <= 0 {
+		delete(sseStreams, userID)
 	}
 }

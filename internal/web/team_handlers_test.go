@@ -132,6 +132,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
 					WithArgs("New Team", pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
@@ -153,6 +155,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
 					WithArgs("Existing Team", pgxmock.AnyArg()).
 					WillReturnError(&pgconn.PgError{Code: "23505"})
@@ -179,6 +183,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
 					WithArgs("New Team", pgxmock.AnyArg()).
 					WillReturnError(fmt.Errorf("insert error"))
@@ -194,6 +200,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
 					WithArgs("New Team", pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
@@ -212,6 +220,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
 					WithArgs("New Team", pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
