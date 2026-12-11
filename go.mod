@@ -24,7 +24,7 @@ require (
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
-	google.golang.org/genai v1.79.1
+	google.golang.org/genai v1.80.0
 	rsc.io/qr v0.2.0
 )
 
