@@ -22,6 +22,7 @@ func TestWorkerSync_ThreatIntel(t *testing.T) {
 	w := NewWorker(mock, db.RedisClient, &EmailSenderMock{}, http.DefaultClient)
 
 	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM cve_threat_associations")).WillReturnResult(pgxmock.NewResult("DELETE", 3))
 	for i := 0; i < 11; i++ {
 		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO cve_threat_associations")).
 			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).

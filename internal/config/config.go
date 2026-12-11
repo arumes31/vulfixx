@@ -183,6 +183,10 @@ func LoadConfig() error {
 			missingFields = append(missingFields, "WebhookSecret")
 		}
 	}
+	if os.Getenv("ENCRYPTION_KEY") == "" {
+		// Without it TOTP secrets would be stored in plaintext.
+		missingFields = append(missingFields, "EncryptionKey")
+	}
 	if len(missingFields) > 0 {
 		if appEnv != "development" {
 			return fmt.Errorf("the following required fields are not set in production mode: %s", strings.Join(missingFields, ", "))

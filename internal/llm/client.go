@@ -29,8 +29,9 @@ type ProductResult struct {
 // Model output is untrusted (a CVE description can carry a prompt injection) and
 // is stored and rendered later, so its size is bounded here, once, for every provider.
 const (
-	maxProducts = 50
-	maxFieldLen = 255
+	maxProducts   = 50
+	maxFieldLen   = 255
+	maxVersionLen = 1000
 )
 
 func clipRunes(s string, n int) string {
@@ -50,7 +51,10 @@ func boundProducts(ps []ProductResult) []ProductResult {
 	for i := range ps {
 		ps[i].Vendor = clipRunes(ps[i].Vendor, maxFieldLen)
 		ps[i].Product = clipRunes(ps[i].Product, maxFieldLen)
-		ps[i].Version = clipRunes(ps[i].Version, maxFieldLen)
+		// Dropped, not cut: a truncated "< 100" would read "< 1".
+		if len([]rune(ps[i].Version)) > maxVersionLen {
+			ps[i].Version = ""
+		}
 	}
 	return ps
 }

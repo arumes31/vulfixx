@@ -105,8 +105,12 @@ func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 
-	// Not locked: two concurrent creates can exceed the cap by one, which is harmless.
+	// The user-row lock serialises this user's concurrent creates for the count below.
 	var owned int
+	if _, err := tx.Exec(r.Context(), "SELECT 1 FROM users WHERE id = $1 FOR UPDATE", userID); err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
 	if err := tx.QueryRow(r.Context(), "SELECT COUNT(*) FROM team_members WHERE user_id = $1 AND role = 'owner'", userID).Scan(&owned); err != nil {
 		a.SendResponse(w, r, false, "", "", "Internal server error")
 		return

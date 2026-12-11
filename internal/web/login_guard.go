@@ -172,6 +172,11 @@ var totpValidateOpts = totp.ValidateOpts{Period: totpPeriod, Skew: 1, Digits: ot
 // matchTOTPCounter returns the time step a code is valid for, honoring the
 // usual +/-1 step skew, or false when the code does not match.
 func matchTOTPCounter(code, secret string, now time.Time) (int64, bool) {
+	// An empty secret is a valid HMAC key: codes for it can be computed by anyone.
+	// It is what an undecryptable stored secret turns into, so fail closed.
+	if secret == "" {
+		return 0, false
+	}
 	period := int64(totpPeriod)
 	current := now.Unix() / period
 	matched := int64(-1)

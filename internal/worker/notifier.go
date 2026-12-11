@@ -170,9 +170,21 @@ func getSeverityInfo(score float64) (string, string) {
 // third parties and must not ping channels or disguise links inside an alert.
 var chatEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "(", "]", ")")
 
-// chatText escapes s and keeps it under Slack's 3000-character section limit.
+// chatTextLimit leaves room for the severity/asset prefix inside Slack's
+// 3000-character section limit.
+const chatTextLimit = 2500
+
+// chatText escapes s and bounds the escaped result, never cutting an escape in half.
 func chatText(s string) string {
-	return chatEscaper.Replace(truncateRunes(s, 2000))
+	var b strings.Builder
+	for _, r := range s {
+		piece := chatEscaper.Replace(string(r))
+		if b.Len()+len(piece) > chatTextLimit {
+			break
+		}
+		b.WriteString(piece)
+	}
+	return b.String()
 }
 
 func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *models.CVE, asset string, color, token, baseURL string) (bool, string) {
@@ -191,7 +203,7 @@ func (w *Worker) sendSlackAlert(ctx context.Context, webhookURL string, cve *mod
 				"type": "section",
 				"text": map[string]interface{}{
 					"type": "mrkdwn",
-					"text": fmt.Sprintf("*Severity:* %.1f\n*Asset:* %s\n\n%s", cve.CVSSScore, chatEscaper.Replace(asset), desc),
+					"text": fmt.Sprintf("*Severity:* %.1f\n*Asset:* %s\n\n%s", cve.CVSSScore, chatEscaper.Replace(truncateRunes(asset, 80)), desc),
 				},
 			},
 			map[string]interface{}{

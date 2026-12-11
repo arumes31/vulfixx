@@ -63,7 +63,14 @@ func (a *App) DashboardHandler(w http.ResponseWriter, r *http.Request) {
 	// re-check membership before any team status or note is read.
 	if activeTeamID > 0 {
 		var isMember bool
-		if err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember); err != nil || !isMember {
+		if err := a.Pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)", activeTeamID, userID).Scan(&isMember); err != nil {
+			// Not a fallback to the personal view: the page would still be labelled
+			// with the team and edits would land on the team's shared status.
+			log.Printf("Dashboard membership check error: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		if !isMember {
 			activeTeamID = 0
 		}
 	}

@@ -48,6 +48,13 @@ func (w *Worker) syncThreatIntel(ctx context.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// This sync is the table's only writer: clear it so rows an earlier version
+	// took from the remote feed do not outlive the feed's removal.
+	if _, err := tx.Exec(ctx, "DELETE FROM cve_threat_associations"); err != nil {
+		slog.Error("Worker: [ERROR] Failed to clear threat associations", "error", err)
+		return
+	}
+
 	for _, assoc := range associations {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO cve_threat_associations (cve_id, entity_name, entity_type, source)

@@ -132,6 +132,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
@@ -155,6 +157,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
@@ -183,6 +187,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
@@ -200,6 +206,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
@@ -220,6 +228,8 @@ func TestCreateTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").

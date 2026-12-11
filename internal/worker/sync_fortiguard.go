@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -410,7 +411,16 @@ func (w *Worker) scrapeFortiGuardAdvisory(ctx context.Context, url string) (*For
 	}
 
 	// Parse HTML with goquery
-	doc, err := goquery.NewDocumentFromReader(io.LimitReader(resp.Body, maxHTTPBodyBytes))
+	// One byte past the limit tells a cut page from a complete one: a truncated
+	// page parses fine but would overwrite the stored fix with an empty one.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read FortiGuard advisory: %w", err)
+	}
+	if len(body) > maxHTTPBodyBytes {
+		return nil, fmt.Errorf("FortiGuard advisory exceeds %d bytes", maxHTTPBodyBytes)
+	}
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse FortiGuard advisory HTML: %w", err)
 	}

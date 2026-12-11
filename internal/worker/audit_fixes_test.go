@@ -15,11 +15,11 @@ func TestPatternRegexRejectsLargeRepeats(t *testing.T) {
 }
 
 func TestChatTextNeutralisesMarkup(t *testing.T) {
-	got := chatText("<!channel> see <https://evil.example|the patch> or [here](https://evil.example) " + strings.Repeat("x", 5000))
+	got := chatText("<!channel> see <https://evil.example|the patch> or [here](https://evil.example) " + strings.Repeat("&", 5000))
 	if strings.ContainsAny(got, "<>[]") {
 		t.Errorf("markup survived: %.80q", got)
 	}
-	if len(got) > 3000 {
+	if len(got) > chatTextLimit || !strings.HasSuffix(got, "&amp;") {
 		t.Errorf("text exceeds Slack's section limit: %d", len(got))
 	}
 }

@@ -242,7 +242,9 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// Without this budget a stolen session could guess the password and then the
 	// TOTP code here at the global request rate, far above the login limits.
-	failKey := settingsFailureKey(userID)
+	// Its own counter: the password-only forms clear theirs on success, which would
+	// otherwise reset the TOTP guesses counted here.
+	failKey := "pwchange_failures:" + strconv.Itoa(userID)
 	if limited, _ := a.reserveAttempts(r.Context(), loginFailureWindow, []string{failKey}, []int{reauthMaxFailures}); limited {
 		renderError("Too many attempts. Please try again later.")
 		return
@@ -450,11 +452,10 @@ func (a *App) verifyAccountPassword(ctx context.Context, userID int, email, pass
 	return true
 }
 
-// deleteUser removes an account and repairs the teams it leaves behind: a team
-// with no members left is deleted with its data (it would otherwise stay
-// joinable through its old invite code), and a team that lost its only owner
-// gets its longest-standing member as owner. With keepAdmins, admin accounts
-// are not deleted. It reports whether a user row was removed.
+// deleteUser removes an account and deletes, with their data, the teams it
+// leaves without any member: such a team would otherwise stay joinable through
+// its old invite code. With keepAdmins, admin accounts are not deleted. It
+// reports whether a user row was removed.
 func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool, error) {
 	tx, err := a.Pool.Begin(ctx)
 	if err != nil {
@@ -463,8 +464,6 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Collected before the delete: the cascade removes the membership rows.
-	// Compared with = ANY($1) below; a team another member joins meanwhile is
-	// kept by the NOT EXISTS checks.
 	var teamIDs []int32
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(array_agg(team_id), '{}') FROM team_members WHERE user_id = $1", userID).Scan(&teamIDs); err != nil {
 		return false, err
@@ -476,14 +475,14 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	if res.RowsAffected() == 0 {
 		return false, nil
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM teams t WHERE t.id = ANY($1)
-		AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)`, teamIDs); err != nil {
+	// Lock the team rows first. A join holds a key-share lock on its team until it
+	// commits, so this waits for it and the delete below (a new statement, hence a
+	// new snapshot) sees the new member instead of deleting a team someone just joined.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM teams WHERE id = ANY($1) FOR UPDATE", teamIDs); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE team_members m SET role = 'owner'
-		WHERE m.team_id = ANY($1)
-		AND NOT EXISTS (SELECT 1 FROM team_members o WHERE o.team_id = m.team_id AND o.role = 'owner')
-		AND m.user_id = (SELECT n.user_id FROM team_members n WHERE n.team_id = m.team_id ORDER BY n.joined_at, n.user_id LIMIT 1)`, teamIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM teams t WHERE t.id = ANY($1)
+		AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)`, teamIDs); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)
