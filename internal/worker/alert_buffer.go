@@ -228,8 +228,8 @@ func (w *Worker) scheduleExistingBuffers(ctx context.Context) {
 func (w *Worker) recoverBuffers(ctx context.Context) error {
 	var errs []error
 	iter := w.Redis.Scan(ctx, 0, "alert_buffer:*", 100).Iterator()
-	for iter.Next(ctx) {
-		uidStr, mode, split := strings.Cut(strings.TrimPrefix(iter.Val(), "alert_buffer:"), ":")
+	for key := range iter.Vals(ctx) {
+		uidStr, mode, split := strings.Cut(strings.TrimPrefix(key, "alert_buffer:"), ":")
 		uid, err := strconv.Atoi(uidStr)
 		if err != nil || (split && mode == "") {
 			continue
@@ -238,11 +238,11 @@ func (w *Worker) recoverBuffers(ctx context.Context) error {
 			mode = legacyBufferMode
 		}
 		at := windowEnd(24 * time.Hour)
-		if head, _ := w.Redis.LIndex(ctx, iter.Val(), 0).Result(); !split && strings.Contains(head, `"sub":{`) {
+		if head, _ := w.Redis.LIndex(ctx, key, 0).Result(); !split && strings.Contains(head, `"sub":{`) {
 			at = windowEnd(bufferTimeHigh)
 		}
 		if err := w.scheduleBufferFlush(ctx, flushPayload{UserID: uid, Mode: mode, WindowEnd: at.Unix()}, at); err != nil {
-			errs = append(errs, fmt.Errorf("schedule flush for %s: %w", iter.Val(), err))
+			errs = append(errs, fmt.Errorf("schedule flush for %s: %w", key, err))
 		}
 	}
 	if err := iter.Err(); err != nil {
@@ -253,8 +253,8 @@ func (w *Worker) recoverBuffers(ctx context.Context) error {
 	// while the task still exists (pending, retrying or active) the id conflicts.
 	// Legacy in-flight keys are named by task id and are left to asynq's retries.
 	iter = w.Redis.Scan(ctx, 0, "alert_buffer_inflight:*", 100).Iterator()
-	for iter.Next(ctx) {
-		parts := strings.Split(strings.TrimPrefix(iter.Val(), "alert_buffer_inflight:"), ":")
+	for key := range iter.Vals(ctx) {
+		parts := strings.Split(strings.TrimPrefix(key, "alert_buffer_inflight:"), ":")
 		if len(parts) != 3 {
 			continue
 		}
@@ -265,7 +265,7 @@ func (w *Worker) recoverBuffers(ctx context.Context) error {
 		}
 		p := flushPayload{UserID: uid, Mode: parts[1], WindowEnd: end}
 		if err := w.scheduleBufferFlush(ctx, p, clockNow().Add(bufferTimeHigh)); err != nil {
-			errs = append(errs, fmt.Errorf("schedule flush for %s: %w", iter.Val(), err))
+			errs = append(errs, fmt.Errorf("schedule flush for %s: %w", key, err))
 		}
 	}
 	if err := iter.Err(); err != nil {
