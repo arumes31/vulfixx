@@ -242,14 +242,14 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// Without this budget a stolen session could guess the password and then the
 	// TOTP code here at the global request rate, far above the login limits.
-	reauthKey := reauthFailureKey(userID)
-	if limited, _ := a.reserveAttempts(r.Context(), loginFailureWindow, []string{reauthKey}, []int{reauthMaxFailures}); limited {
+	failKey := settingsFailureKey(userID)
+	if limited, _ := a.reserveAttempts(r.Context(), loginFailureWindow, []string{failKey}, []int{reauthMaxFailures}); limited {
 		renderError("Too many attempts. Please try again later.")
 		return
 	}
 	err = auth.ChangePassword(r.Context(), userID, currentPassword, newPassword, verifyTOTP)
 	if err == nil {
-		a.clearFailures(r.Context(), reauthKey)
+		a.clearFailures(r.Context(), failKey)
 	}
 	if err != nil {
 		errMsg := err.Error()
@@ -415,7 +415,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := a.deleteUser(r.Context(), userID, false); err != nil {
-		log.Printf("Error deleting account %d: %v", userID, err)
+		log.Printf("Error deleting account %d: %v", userID, err) // #nosec G706 -- userID is an integer
 		http.Error(w, "Error deleting account", http.StatusInternalServerError)
 		return
 	}
@@ -439,7 +439,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 // hammering the login form with a victim's address cannot lock the victim out
 // of changing their email or deleting their account.
 func (a *App) verifyAccountPassword(ctx context.Context, userID int, email, password string) bool {
-	key := reauthFailureKey(userID)
+	key := settingsFailureKey(userID)
 	if limited, _ := a.reserveAttempts(ctx, loginFailureWindow, []string{key}, []int{reauthMaxFailures}); limited {
 		return false
 	}

@@ -79,8 +79,8 @@ func loginAccountFailureKey(email string) string {
 	return "login_failures_acct:" + hex.EncodeToString(sum[:])
 }
 
-func reauthFailureKey(userID int) string {
-	return fmt.Sprintf("reauth_failures:%d", userID)
+func settingsFailureKey(userID int) string {
+	return fmt.Sprintf("settings_failures:%d", userID)
 }
 
 func totpAccountFailureKey(userID int) string {
