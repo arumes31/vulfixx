@@ -364,10 +364,10 @@ func TestWorkerSync_GitHub(t *testing.T) {
 		}
 		w.HTTP = httpClient
 
-		mock.ExpectQuery("SELECT cve_id FROM cves").WillReturnRows(pgxmock.NewRows([]string{"cve_id"}).AddRow("CVE-GH-1"))
+		mock.ExpectQuery("SELECT cve_id FROM cves").WithArgs(githubSyncLimit).WillReturnRows(pgxmock.NewRows([]string{"cve_id"}).AddRow("CVE-GH-1"))
 
 		mock.ExpectBegin()
-		mock.ExpectBatch().ExpectExec("UPDATE cves SET github_poc_count = \\$1, github_poc_repos = \\$2 WHERE cve_id = \\$3").WithArgs(42, pgxmock.AnyArg(), "CVE-GH-1").WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		mock.ExpectBatch().ExpectExec("UPDATE cves SET github_poc_count = \\$1, github_poc_repos = \\$2, github_last_updated = NOW\\(\\) WHERE cve_id = \\$3").WithArgs(42, pgxmock.AnyArg(), "CVE-GH-1").WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectCommit()
 
 		mock.ExpectExec("INSERT INTO worker_sync_stats").WithArgs("github_buzz_sync").WillReturnResult(pgxmock.NewResult("INSERT", 1))

@@ -150,11 +150,14 @@ func (w *Worker) updateGreyNoiseBatch(ctx context.Context, updates []greynoiseUp
 
 	br := tx.SendBatch(ctx, batch)
 	if br != nil {
-		defer br.Close()
 		for _, up := range updates {
 			if _, err := br.Exec(); err != nil {
 				slog.Error("Worker: [ERROR] Failed to update GreyNoise hits in DB via batch", "cve_id", up.cveID, "error", err)
 			}
+		}
+		// The batch holds the connection until closed; committing before that fails with "conn busy".
+		if err := br.Close(); err != nil {
+			slog.Error("Worker: [ERROR] Failed to close GreyNoise update batch", "error", err)
 		}
 	} else {
 		// Fallback for pgxmock test compatibility
