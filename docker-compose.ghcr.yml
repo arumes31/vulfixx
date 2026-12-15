@@ -45,8 +45,10 @@ services:
       - TRUSTED_PROXIES=${TRUSTED_PROXIES}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET}
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 45s # worker waits up to 30s for running syncs on shutdown
     read_only: true
@@ -57,17 +59,30 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
 
   db:
-    image: postgres:15-alpine@sha256:fe0737ba566a2c5b2a28f34433c0a423261900ec17b9bf7ad115e1aae7e57f1b
+    image: pgautoupgrade/pgautoupgrade:18-alpine@sha256:f085a7dcb0a6cb3d2531f5fd6496e1d91534d26c96402a0530db9d6df66708af
     environment:
       - POSTGRES_USER=cveuser
       - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - POSTGRES_DB=cvetracker
+      # Keep the pre-18 data dir so the existing pgdata volume is upgraded in place (PG18 defaults elsewhere).
+      - PGDATA=/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "test ! -f \"$$PGDATA/upgrade_in_progress.lock\" && pg_isready -h 127.0.0.1 -U cveuser -d cvetracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15m # first start after an image bump runs pg_upgrade + VACUUM/REINDEX
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - ./data/redis:/data
     restart: unless-stopped
