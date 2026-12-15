@@ -139,6 +139,12 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		if endTime.Sub(start) > nvdMaxLastModRange {
 			endTime = start.Add(nvdMaxLastModRange)
 		}
+		// A pass over a large window takes hours (LLM per CVE); resume an interrupted
+		// one on the same window instead of starting it over after every restart.
+		if savedEnd, savedIdx, ok := w.getIncrementalProgress(ctx); ok && savedEnd.After(start) {
+			endTime, startIndex = savedEnd, savedIdx
+			slog.Info("Worker: Resuming NVD incremental sync", "start_index", startIndex, "window_end", endTime.Format(time.RFC3339))
+		}
 		params.Set("lastModStartDate", start.Format(time.RFC3339))
 		params.Set("lastModEndDate", endTime.Format(time.RFC3339))
 	}
@@ -241,8 +247,12 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 
 		slog.Info("Worker: [NVD] Successfully upserted batch of CVEs", "batch_size", len(nvdResp.Vulnerabilities), "processed", startIndex+len(nvdResp.Vulnerabilities), "total", nvdResp.TotalResults)
 
-		if isBackfill && !failed { // after a failure, resume from the last fully saved page
-			w.updateBackfillProgress(ctx, startIndex)
+		if !failed { // after a failure, resume from the last fully saved page
+			if isBackfill {
+				w.updateBackfillProgress(ctx, startIndex)
+			} else {
+				w.updateIncrementalProgress(ctx, endTime, startIndex+resultsPerPage)
+			}
 		}
 
 		startIndex += resultsPerPage
@@ -269,6 +279,8 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 	w.updateLastSyncTime(ctx, endTime)
 	if isBackfill {
 		w.clearBackfillProgress(ctx)
+	} else {
+		w.clearIncrementalProgress(ctx)
 	}
 }
 
@@ -685,4 +697,33 @@ func (w *Worker) updateBackfillProgress(ctx context.Context, idx int) {
 
 func (w *Worker) clearBackfillProgress(ctx context.Context) {
 	_, _ = w.Pool.Exec(ctx, "DELETE FROM sync_state WHERE key = 'nvd_backfill_index'")
+}
+
+// Incremental progress is stored as "<window end RFC3339>|<next startIndex>".
+func (w *Worker) getIncrementalProgress(ctx context.Context) (time.Time, int, bool) {
+	var val string
+	if err := w.Pool.QueryRow(ctx, "SELECT value FROM sync_state WHERE key = 'nvd_incremental_progress'").Scan(&val); err != nil {
+		return time.Time{}, 0, false
+	}
+	endStr, idxStr, found := strings.Cut(val, "|")
+	end, err := time.Parse(time.RFC3339, endStr)
+	idx, err2 := strconv.Atoi(idxStr)
+	if !found || err != nil || err2 != nil || idx < 0 {
+		return time.Time{}, 0, false
+	}
+	return end, idx, true
+}
+
+func (w *Worker) updateIncrementalProgress(ctx context.Context, end time.Time, idx int) {
+	_, err := w.Pool.Exec(ctx, `
+		INSERT INTO sync_state (key, value) VALUES ('nvd_incremental_progress', $1)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+	`, end.UTC().Format(time.RFC3339)+"|"+strconv.Itoa(idx))
+	if err != nil {
+		slog.Error("Worker: Error updating incremental sync progress", "index", idx, "error", err)
+	}
+}
+
+func (w *Worker) clearIncrementalProgress(ctx context.Context) {
+	_, _ = w.Pool.Exec(ctx, "DELETE FROM sync_state WHERE key = 'nvd_incremental_progress'")
 }

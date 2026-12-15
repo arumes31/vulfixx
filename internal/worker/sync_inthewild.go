@@ -65,7 +65,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 		return
 	}
 
-	g, ctx := errgroup.WithContext(ctx)
+	g, gctx := errgroup.WithContext(ctx)
 	cveChan := make(chan string)
 	var processedCount int32
 
@@ -77,11 +77,11 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 	for i := 0; i < numWorkers; i++ {
 		g.Go(func() error {
 			for cveID := range cveChan {
-				if err := limiter.Wait(ctx); err != nil {
+				if err := limiter.Wait(gctx); err != nil {
 					return err
 				}
 
-				data, err := w.fetchInTheWildData(ctx, cveID)
+				data, err := w.fetchInTheWildData(gctx, cveID)
 				if err != nil {
 					// Skip and continue
 					continue
@@ -93,7 +93,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 						slog.Error("Worker: [ERROR] Failed to marshal InTheWild data", "cve_id", cveID, "error", err)
 						continue
 					}
-					_, err = w.Pool.Exec(ctx, `
+					_, err = w.Pool.Exec(gctx, `
 						UPDATE cves
 						SET inthewild_data = $1, inthewild_last_updated = NOW()
 						WHERE cve_id = $2
@@ -105,7 +105,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 					}
 				} else {
 					// Mark as checked even if no data found
-					_, err = w.Pool.Exec(ctx, "UPDATE cves SET inthewild_last_updated = NOW() WHERE cve_id = $1", cveID)
+					_, err = w.Pool.Exec(gctx, "UPDATE cves SET inthewild_last_updated = NOW() WHERE cve_id = $1", cveID)
 					if err != nil {
 						slog.Error("Worker: [ERROR] Failed to update InTheWild last_updated timestamp", "cve_id", cveID, "error", err)
 					}
@@ -120,7 +120,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 		defer close(cveChan)
 		for _, id := range cveIDs {
 			select {
-			case <-ctx.Done():
+			case <-gctx.Done():
 				return
 			case cveChan <- id:
 			}
