@@ -19,6 +19,7 @@ import (
 
 var (
 	githubSyncDelay = 7 * time.Second
+	githubSyncLimit = 1000
 )
 
 func (w *Worker) syncGitHubBuzzPeriodically(ctx context.Context) {
@@ -59,7 +60,8 @@ type githubSearchResponse struct {
 func (w *Worker) syncGitHubBuzz(ctx context.Context) {
 	slog.Info("Worker: [SYNC] Starting GitHub Social Buzz synchronization...")
 
-	rows, err := w.Pool.Query(ctx, "SELECT cve_id FROM cves WHERE published_date > NOW() - INTERVAL '14 days' ORDER BY published_date DESC")
+	// Least recently checked first; the cap keeps a run (7s per CVE) well inside the 4h interval.
+	rows, err := w.Pool.Query(ctx, "SELECT cve_id FROM cves WHERE published_date > NOW() - INTERVAL '14 days' ORDER BY github_last_updated ASC NULLS FIRST, published_date DESC LIMIT $1", githubSyncLimit)
 	if err != nil {
 		slog.Error("Worker: [ERROR] Failed to fetch CVEs for GitHub sync", "error", err)
 		return
@@ -81,6 +83,7 @@ func (w *Worker) syncGitHubBuzz(ctx context.Context) {
 
 	start := time.Now()
 	var pendingUpdates []githubUpdateItem
+	var failedIDs []string
 
 CVELoop:
 	for _, cveID := range cveIDs {
@@ -113,15 +116,18 @@ CVELoop:
 
 		if err != nil {
 			slog.Error("Worker: [ERROR] GitHub request failed after retries", "cve_id", cveID, "error", err)
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 		if resp == nil {
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
 		if resp.StatusCode != http.StatusOK {
 			slog.Warn("Worker: [WARN] GitHub API returned non-OK status", "status", resp.StatusCode, "cve_id", cveID)
 			_ = resp.Body.Close()
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
@@ -129,6 +135,7 @@ CVELoop:
 		_ = resp.Body.Close()
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to decode GitHub response", "cve_id", cveID, "error", err)
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
@@ -175,6 +182,12 @@ executeRemaining:
 	if len(pendingUpdates) > 0 {
 		w.updateGitHubBatch(ctx, pendingUpdates)
 	}
+	// Failed checks rotate to the back too, so a failing page cannot starve the rest.
+	if len(failedIDs) > 0 {
+		if _, err := w.Pool.Exec(ctx, "UPDATE cves SET github_last_updated = NOW() WHERE cve_id = ANY($1)", failedIDs); err != nil {
+			slog.Error("Worker: [ERROR] Failed to mark failed GitHub checks", "error", err)
+		}
+	}
 
 	w.updateTaskStats(ctx, "github_buzz_sync")
 	slog.Info("Worker: [SYNC] GitHub Social Buzz synchronization complete.", "duration", time.Since(start))
@@ -192,7 +205,7 @@ func (w *Worker) updateGitHubBatch(ctx context.Context, updates []githubUpdateIt
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	query := "UPDATE cves SET github_poc_count = $1, github_poc_repos = $2 WHERE cve_id = $3"
+	query := "UPDATE cves SET github_poc_count = $1, github_poc_repos = $2, github_last_updated = NOW() WHERE cve_id = $3"
 	batch := &pgx.Batch{}
 	for _, up := range updates {
 		batch.Queue(query, up.totalCount, up.pocRepos, up.cveID)
@@ -200,11 +213,14 @@ func (w *Worker) updateGitHubBatch(ctx context.Context, updates []githubUpdateIt
 
 	br := tx.SendBatch(ctx, batch)
 	if br != nil {
-		defer br.Close()
 		for _, up := range updates {
 			if _, err := br.Exec(); err != nil {
 				slog.Error("Worker: [ERROR] Failed to update GitHub buzz in DB via batch", "cve_id", up.cveID, "error", err)
 			}
+		}
+		// The batch holds the connection until closed; committing before that fails with "conn busy".
+		if err := br.Close(); err != nil {
+			slog.Error("Worker: [ERROR] Failed to close GitHub update batch", "error", err)
 		}
 	} else {
 		// Fallback for pgxmock test compatibility
