@@ -67,7 +67,7 @@ services:
       # Keep the pre-18 data dir so the existing pgdata volume is upgraded in place (PG18 defaults elsewhere).
       - PGDATA=/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cveuser -d cvetracker"]
+      test: ["CMD-SHELL", "test ! -f \"$$PGDATA/upgrade_in_progress.lock\" && pg_isready -h 127.0.0.1 -U cveuser -d cvetracker"]
       interval: 10s
       timeout: 5s
       retries: 5
