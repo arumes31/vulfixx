@@ -126,8 +126,8 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 	params := url.Values{}
 	endTime := time.Now().UTC()
 
-	// Total results when the resumed pass was saved; 0 when not resuming.
-	resumeTotal := 0
+	// Total results of the previous page (or of the saved pass on resume); 0 when unknown.
+	prevTotal := 0
 	if !isBackfill {
 		lastSync, err := w.getLastSyncTime(ctx)
 		if err != nil {
@@ -144,7 +144,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		// A pass over a large window takes hours (LLM per CVE); resume an interrupted
 		// one on the same window instead of starting it over after every restart.
 		if savedEnd, savedIdx, savedTotal, ok := w.getIncrementalProgress(ctx); ok && savedEnd.After(lastSync) {
-			endTime, startIndex, resumeTotal = savedEnd, savedIdx, savedTotal
+			endTime, startIndex, prevTotal = savedEnd, savedIdx, savedTotal
 			slog.Info("Worker: Resuming NVD incremental sync", "start_index", startIndex, "window_end", endTime.Format(time.RFC3339))
 		}
 		params.Set("lastModStartDate", start.Format(time.RFC3339))
@@ -238,15 +238,17 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		// With the window end pinned, results can only leave it (modified again
 		// since), which shifts later ones toward the front: step back by the shrink
 		// so none is skipped.
-		if resumeTotal > 0 {
-			shrink := resumeTotal - nvdResp.TotalResults
-			resumeTotal = 0
+		if !isBackfill && prevTotal > 0 {
+			shrink := prevTotal - nvdResp.TotalResults
+			prevTotal = nvdResp.TotalResults
 			if shrink > 0 {
 				startIndex = max(0, startIndex-shrink)
 				slog.Info("Worker: NVD window shrank since last run, stepping back", "shrink", shrink, "start_index", startIndex)
 				continue
 			}
 		}
+
+		prevTotal = nvdResp.TotalResults
 
 		if len(nvdResp.Vulnerabilities) == 0 {
 			break
