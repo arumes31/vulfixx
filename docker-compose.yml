@@ -47,8 +47,10 @@ services:
       - TRUSTED_PROXIES=${TRUSTED_PROXIES}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:?WEBHOOK_SECRET is required}
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 45s # worker waits up to 30s for running syncs on shutdown
     read_only: true
@@ -64,6 +66,12 @@ services:
       - POSTGRES_USER=cveuser
       - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - POSTGRES_DB=cvetracker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cveuser -d cvetracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     ports:
        - "127.0.0.1:5432:5432"  # Local development only
     volumes:
@@ -72,6 +80,11 @@ services:
 
   redis:
     image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     ports:
       - "127.0.0.1:6379:6379"  # Local development only
     volumes:
