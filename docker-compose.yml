@@ -73,7 +73,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 300s # first start after an image bump runs pg_upgrade
+      start_period: 15m # first start after an image bump runs pg_upgrade + VACUUM/REINDEX
     ports:
        - "127.0.0.1:5432:5432"  # Local development only
     volumes:
@@ -83,7 +83,7 @@ services:
   redis:
     image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
