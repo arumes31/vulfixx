@@ -217,20 +217,20 @@ func TestGetIncrementalProgress(t *testing.T) {
 	w := &Worker{Pool: mock}
 	q := "SELECT value FROM sync_state WHERE key = 'nvd_incremental_progress'"
 
-	mock.ExpectQuery(q).WillReturnRows(pgxmock.NewRows([]string{"value"}).AddRow("2026-12-15T10:40:51Z|150"))
-	end, idx, ok := w.getIncrementalProgress(context.Background())
-	if !ok || idx != 150 || !end.Equal(time.Date(2026, 12, 15, 10, 40, 51, 0, time.UTC)) {
-		t.Errorf("got %v %d %v", end, idx, ok)
+	mock.ExpectQuery(q).WillReturnRows(pgxmock.NewRows([]string{"value"}).AddRow("2026-12-15T10:40:51Z|150|18277"))
+	end, idx, total, ok := w.getIncrementalProgress(context.Background())
+	if !ok || idx != 150 || total != 18277 || !end.Equal(time.Date(2026, 12, 15, 10, 40, 51, 0, time.UTC)) {
+		t.Errorf("got %v %d %d %v", end, idx, total, ok)
 	}
 
-	for _, bad := range []string{"garbage", "2026-12-15T10:40:51Z|x", "notatime|5", "2026-12-15T10:40:51Z|-1"} {
+	for _, bad := range []string{"garbage", "2026-12-15T10:40:51Z|150", "2026-12-15T10:40:51Z|x|5", "notatime|5|5", "2026-12-15T10:40:51Z|-1|5"} {
 		mock.ExpectQuery(q).WillReturnRows(pgxmock.NewRows([]string{"value"}).AddRow(bad))
-		if _, _, ok := w.getIncrementalProgress(context.Background()); ok {
+		if _, _, _, ok := w.getIncrementalProgress(context.Background()); ok {
 			t.Errorf("expected %q to be rejected", bad)
 		}
 	}
 	mock.ExpectQuery(q).WillReturnError(pgx.ErrNoRows)
-	if _, _, ok := w.getIncrementalProgress(context.Background()); ok {
+	if _, _, _, ok := w.getIncrementalProgress(context.Background()); ok {
 		t.Error("expected missing row to report no progress")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
