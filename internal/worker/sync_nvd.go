@@ -139,6 +139,8 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		if endTime.Sub(start) > nvdMaxLastModRange {
 			endTime = start.Add(nvdMaxLastModRange)
 		}
+		// shortcut: offset resume redoes one page; a downtime that moves more than a page
+		// of CVEs out of the window can skip some, upgrade to lastMod sub-windows if seen.
 		// A pass over a large window takes hours (LLM per CVE); resume an interrupted
 		// one on the same window instead of starting it over after every restart.
 		if savedEnd, savedIdx, ok := w.getIncrementalProgress(ctx); ok && savedEnd.After(lastSync) {
@@ -276,7 +278,9 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		slog.Error("Worker: NVD sync finished with failures; keeping the previous sync cursor for a retry")
 		return
 	}
-	w.updateLastSyncTime(ctx, endTime)
+	if !w.updateLastSyncTime(ctx, endTime) {
+		return // keep the saved progress for the next run
+	}
 	if isBackfill {
 		w.clearBackfillProgress(ctx)
 	} else {
@@ -664,7 +668,7 @@ func (w *Worker) getLastSyncTime(ctx context.Context) (time.Time, error) {
 	return lastSync, nil
 }
 
-func (w *Worker) updateLastSyncTime(ctx context.Context, t time.Time) {
+func (w *Worker) updateLastSyncTime(ctx context.Context, t time.Time) bool {
 	_, err := w.Pool.Exec(ctx, `
 		INSERT INTO worker_sync_stats (task_name, last_run)
 		VALUES ('nvd_sync', $1)
@@ -672,7 +676,9 @@ func (w *Worker) updateLastSyncTime(ctx context.Context, t time.Time) {
 	`, t)
 	if err != nil {
 		slog.Error("Worker: Error updating sync stats", "error", err)
+		return false
 	}
+	return true
 }
 
 func (w *Worker) getBackfillProgress(ctx context.Context) int {

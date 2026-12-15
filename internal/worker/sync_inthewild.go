@@ -67,7 +67,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 
 	g, gctx := errgroup.WithContext(ctx)
 	cveChan := make(chan string)
-	var processedCount int32
+	var processedCount, fetchFailures int32
 
 	// Use a worker pool to process CVEs concurrently while respecting rate limits.
 	// We use a global rate limiter to ensure we don't exceed the API rate limit (approx 40 RPM).
@@ -83,7 +83,7 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 
 				data, err := w.fetchInTheWildData(gctx, cveID)
 				if err != nil {
-					// Skip and continue
+					atomic.AddInt32(&fetchFailures, 1)
 					continue
 				}
 
@@ -131,6 +131,11 @@ func (w *Worker) syncInTheWild(ctx context.Context) {
 		slog.Error("Worker: [ERROR] InTheWild sync worker group error", "error", err)
 	}
 
+	// Every fetch failed (API down): leave last_run alone so the health check notices.
+	if int(atomic.LoadInt32(&fetchFailures)) == len(cveIDs) {
+		slog.Error("Worker: [ERROR] InTheWild sync failed for every CVE", "count", len(cveIDs))
+		return
+	}
 	w.updateTaskStats(ctx, "inthewild_sync")
 	slog.Info("Worker: [SYNC] InTheWild.io synchronization complete.", "processed_count", processedCount)
 }

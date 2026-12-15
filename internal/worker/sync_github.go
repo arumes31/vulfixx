@@ -83,6 +83,7 @@ func (w *Worker) syncGitHubBuzz(ctx context.Context) {
 
 	start := time.Now()
 	var pendingUpdates []githubUpdateItem
+	var failedIDs []string
 
 CVELoop:
 	for _, cveID := range cveIDs {
@@ -115,15 +116,18 @@ CVELoop:
 
 		if err != nil {
 			slog.Error("Worker: [ERROR] GitHub request failed after retries", "cve_id", cveID, "error", err)
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 		if resp == nil {
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
 		if resp.StatusCode != http.StatusOK {
 			slog.Warn("Worker: [WARN] GitHub API returned non-OK status", "status", resp.StatusCode, "cve_id", cveID)
 			_ = resp.Body.Close()
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
@@ -131,6 +135,7 @@ CVELoop:
 		_ = resp.Body.Close()
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to decode GitHub response", "cve_id", cveID, "error", err)
+			failedIDs = append(failedIDs, cveID)
 			continue CVELoop
 		}
 
@@ -176,6 +181,12 @@ CVELoop:
 executeRemaining:
 	if len(pendingUpdates) > 0 {
 		w.updateGitHubBatch(ctx, pendingUpdates)
+	}
+	// Failed checks rotate to the back too, so a failing page cannot starve the rest.
+	if len(failedIDs) > 0 {
+		if _, err := w.Pool.Exec(ctx, "UPDATE cves SET github_last_updated = NOW() WHERE cve_id = ANY($1)", failedIDs); err != nil {
+			slog.Error("Worker: [ERROR] Failed to mark failed GitHub checks", "error", err)
+		}
 	}
 
 	w.updateTaskStats(ctx, "github_buzz_sync")
