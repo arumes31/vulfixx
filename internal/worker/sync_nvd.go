@@ -141,7 +141,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 		}
 		// A pass over a large window takes hours (LLM per CVE); resume an interrupted
 		// one on the same window instead of starting it over after every restart.
-		if savedEnd, savedIdx, ok := w.getIncrementalProgress(ctx); ok && savedEnd.After(start) {
+		if savedEnd, savedIdx, ok := w.getIncrementalProgress(ctx); ok && savedEnd.After(lastSync) {
 			endTime, startIndex = savedEnd, savedIdx
 			slog.Info("Worker: Resuming NVD incremental sync", "start_index", startIndex, "window_end", endTime.Format(time.RFC3339))
 		}
@@ -251,7 +251,7 @@ func (w *Worker) runFullSync(ctx context.Context, isBackfill bool, startIndex in
 			if isBackfill {
 				w.updateBackfillProgress(ctx, startIndex)
 			} else {
-				w.updateIncrementalProgress(ctx, endTime, startIndex+resultsPerPage)
+				w.updateIncrementalProgress(ctx, endTime, startIndex) // redo this page on resume: results may shift if CVEs leave the window
 			}
 		}
 
