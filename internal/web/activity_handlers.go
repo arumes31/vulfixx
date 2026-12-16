@@ -139,11 +139,20 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	// The server's 60s WriteTimeout would cut the stream: give each write its own
-	// deadline instead, so a stuck client is still dropped.
+	// The server's 60s WriteTimeout would cut the stream: bound each write with
+	// its own deadline instead, and clear it between writes, so a stuck client is
+	// still dropped but an idle stream is not.
 	rc := http.NewResponseController(w)
-	extendDeadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout)) }
-	extendDeadline()
+	_ = rc.SetWriteDeadline(time.Time{})
+	send := func(format string, args ...any) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+		_, err := fmt.Fprintf(w, format, args...)
+		if err == nil {
+			flusher.Flush()
+		}
+		_ = rc.SetWriteDeadline(time.Time{})
+		return err == nil
+	}
 	// The stream outlives the request timeout, so it re-checks that its session
 	// was not revoked (password change, logout elsewhere) before every write.
 	sessionID := ""
@@ -172,8 +181,9 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 	ch := pubsub.Channel()
 
 	// Send initial comment to establish connection
-	_, _ = fmt.Fprint(w, ": ok\n\n")
-	flusher.Flush()
+	if !send(": ok\n\n") {
+		return
+	}
 
 	// A comment line every 30s keeps proxies from closing an idle stream.
 	ping := time.NewTicker(30 * time.Second)
@@ -187,11 +197,9 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			if !sessionAlive() {
 				return
 			}
-			extendDeadline()
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			if !send(": ping\n\n") {
 				return
 			}
-			flusher.Flush()
 		case msg, ok := <-ch:
 			if !ok {
 				return
@@ -211,11 +219,9 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			if !sessionAlive() {
 				return
 			}
-			extendDeadline()
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg.Payload); err != nil {
+			if !send("data: %s\n\n", msg.Payload) {
 				return
 			}
-			flusher.Flush()
 		}
 	}
 }
