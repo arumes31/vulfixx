@@ -71,6 +71,50 @@ func TestLogin_PerAccountLockout(t *testing.T) {
 	}
 }
 
+// A browser that already entered the account's password is held only to the
+// per-IP limit, so a locked account stays reachable for its real user.
+func TestLogin_KnownDeviceSkipsAccountLockout(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock pool: %v", err)
+	}
+	defer mock.Close()
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+	app := setupTestApp(t, mock)
+	ctx := context.Background()
+	app.Redis.Set(ctx, loginAccountFailureKey("victim@example.com"), loginAccountMaxFailures, time.Minute)
+
+	token := strings.Repeat("ab", 32)
+	device := []*http.Cookie{{Name: loginDeviceCookie, Value: token}}
+	app.Redis.Set(ctx, loginDeviceKey(token), "42", time.Minute)
+	deviceLookup := func(id int) {
+		mock.ExpectQuery("SELECT id FROM users WHERE lower\\(email\\)").
+			WithArgs("victim@example.com", "victim@example.com").
+			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(id))
+	}
+
+	deviceLookup(42)
+	mock.ExpectQuery("SELECT id, email, password_hash").
+		WithArgs("victim@example.com", "victim@example.com").
+		WillReturnError(errors.New("no rows"))
+	rr := postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, device)
+	if !strings.Contains(rr.Body.String(), "Invalid credentials") {
+		t.Errorf("known device was locked out: want the password to be checked")
+	}
+
+	// A token of another user (e.g. a former owner of the address) does not help.
+	deviceLookup(43)
+	rr = postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, device)
+	if !strings.Contains(rr.Body.String(), "Too many attempts") {
+		t.Errorf("device of another user bypassed the lockout")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
 func TestLogin_FailureIncrementsIPAndAccountCounters(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	if err != nil {

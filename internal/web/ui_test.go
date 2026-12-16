@@ -164,6 +164,9 @@ func TestUI_SettingsPageStructure(t *testing.T) {
 	mock.ExpectQuery("(?is)SELECT email, is_totp_enabled FROM users WHERE id =").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).AddRow("test@example.com", false))
+	mock.ExpectQuery("(?is)SELECT COALESCE\\(rss_feed_token, ''\\) FROM users WHERE id =").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"rss_feed_token"}).AddRow("feedtok"))
 
 	expectBaseQueries(mock, 1)
 
@@ -185,6 +188,12 @@ func TestUI_SettingsPageStructure(t *testing.T) {
 		}
 		if doc.Find("form").Length() == 0 {
 			t.Errorf("settings form not found")
+		}
+	})
+
+	t.Run("ShowsFeedURL", func(t *testing.T) {
+		if v, _ := doc.Find("#feed_url").Attr("value"); !strings.HasSuffix(v, "/feed?token=feedtok") {
+			t.Errorf("feed URL = %q, want it to end in /feed?token=feedtok", v)
 		}
 	})
 

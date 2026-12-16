@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"cve-tracker/internal/auth"
+	"cve-tracker/internal/config"
 	"cve-tracker/internal/security"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -36,10 +38,44 @@ func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": isTOTPEnabled,
 	})
+}
+
+// renderSettings renders the settings page and adds the user's RSS feed URL,
+// which every result and error render of the page shows.
+func (a *App) renderSettings(w http.ResponseWriter, r *http.Request, userID int, data map[string]interface{}) {
+	var feedToken string
+	if err := a.Pool.QueryRow(r.Context(), "SELECT COALESCE(rss_feed_token, '') FROM users WHERE id = $1", userID).Scan(&feedToken); err != nil {
+		log.Printf("Error loading feed token: %v", err)
+	}
+	if feedToken != "" {
+		data["FeedURL"] = strings.TrimRight(config.AppConfig.BaseURL, "/") + "/feed?token=" + url.QueryEscape(feedToken)
+	}
+	a.RenderTemplate(w, r, "settings.html", data)
+}
+
+// RegenerateFeedTokenHandler issues a new RSS feed token, which also revokes the old feed URL.
+func (a *App) RegenerateFeedTokenHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := a.GetActiveUserID(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	token, err := auth.GenerateToken()
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if _, err := a.Pool.Exec(r.Context(), "UPDATE users SET rss_feed_token = $1 WHERE id = $2", token, userID); err != nil {
+		log.Printf("Error regenerating feed token: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	a.LogActivity(r.Context(), userID, "settings", "Regenerated RSS feed URL", a.GetClientIP(r), r.UserAgent())
+	http.Redirect(w, r, "/settings", http.StatusFound)
 }
 
 func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +127,7 @@ func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
 
 	qrBase64 := base64.StdEncoding.EncodeToString(code.PNG())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": false,
 		"QRBase64":      qrBase64,
@@ -142,11 +178,8 @@ func (a *App) VerifyTOTPHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	valid, err := totp.ValidateCustom(code, secret, a.Now(), totp.ValidateOpts{
-		Period: 30,
-		Skew:   1,
-		Digits: 6,
-	})
+	// consumeTOTP records the time step, so the setup code cannot be replayed at login.
+	valid, err := a.consumeTOTP(r.Context(), userID, code, secret)
 	if err != nil {
 		log.Printf("Error validating TOTP code: %v", err)
 		http.Redirect(w, r, "/settings?error=Invalid+TOTP+code", http.StatusFound)
@@ -212,7 +245,7 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderError := func(msg string) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":         email,
 			"IsTOTPEnabled": isTOTPEnabled,
 			"PasswordError": msg,
@@ -281,7 +314,7 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 
 	a.LogActivity(r.Context(), userID, "password_changed", "Successfully updated account password", a.GetClientIP(r), r.UserAgent())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":           email,
 		"IsTOTPEnabled":   isTOTPEnabled,
 		"PasswordSuccess": "Password updated successfully.",
@@ -325,7 +358,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderError := func(msg string) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":         email,
 			"IsTOTPEnabled": isTOTPEnabled,
 			"EmailError":    msg,
@@ -382,7 +415,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 
 	a.LogActivity(r.Context(), userID, "email_change_requested", "Email change requested", a.GetClientIP(r), r.UserAgent())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": isTOTPEnabled,
 		"EmailSuccess":  "Email change requested. Please confirm on BOTH your old and new email addresses.",
@@ -409,7 +442,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !a.verifyAccountPassword(r.Context(), userID, email, password) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":       email,
 			"DeleteError": "Invalid password",
 		})
@@ -466,6 +499,15 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	// Collected before the delete: the cascade removes the membership rows.
 	var teamIDs []int32
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(array_agg(team_id), '{}') FROM team_members WHERE user_id = $1", userID).Scan(&teamIDs); err != nil {
+		return false, err
+	}
+	// Team rows the user wrote belong to the team: keep them by clearing their
+	// author, so the user delete below only cascades to personal rows.
+	if _, err := tx.Exec(ctx, `
+		WITH deletable AS (SELECT 1 FROM users WHERE id = $1 AND (is_admin = FALSE OR NOT $2)),
+		a AS (UPDATE assets SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable)),
+		s AS (UPDATE user_cve_status SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable))
+		UPDATE cve_notes SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable)`, userID, keepAdmins); err != nil {
 		return false, err
 	}
 	res, err := tx.Exec(ctx, "DELETE FROM users WHERE id = $1 AND (is_admin = FALSE OR NOT $2)", userID, keepAdmins)

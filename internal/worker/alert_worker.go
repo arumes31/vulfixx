@@ -229,6 +229,7 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 		JOIN assets a ON ak.asset_id = a.id
 		JOIN users u ON a.user_id = u.id
 		WHERE u.is_email_verified = TRUE
+		  AND (a.team_id IS NULL OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = a.team_id AND tm.user_id = a.user_id))
 		  AND $1 ILIKE '%' || REPLACE(REPLACE(REPLACE(ak.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
 	`, cve.Description)
 	if err != nil {
@@ -503,37 +504,37 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		return false, nil
 	}
 
-	// 21. Alert Flood Protection (Rate limiting per user/hour)
+	// Alert flood protection: at most 50 immediate alerts (instant subscriptions
+	// and critical CVEs) per user and hour. Past that, alerts go into the user's
+	// daily digest instead of being dropped. Buffered digest entries are not counted.
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
-	count, _ := w.Redis.Incr(ctx, floodKey).Result()
-	// The second condition heals a counter whose Expire was lost (Redis error or
-	// crash between the two calls); without it that user would be throttled forever.
-	if count == 1 || (count > 50 && w.Redis.TTL(ctx, floodKey).Val() < 0) {
-		w.Redis.Expire(ctx, floodKey, 1*time.Hour)
+	counted := sendsImmediately(sub, cve)
+	deferred := false
+	if counted {
+		count, _ := w.Redis.Incr(ctx, floodKey).Result()
+		// The second condition heals a counter whose Expire was lost (Redis error or
+		// crash between the two calls); without it that user would be throttled forever.
+		if count == 1 || (count > 50 && w.Redis.TTL(ctx, floodKey).Val() < 0) {
+			w.Redis.Expire(ctx, floodKey, 1*time.Hour)
+		}
+		if count > 50 {
+			if count == 51 {
+				slog.Warn("Flood Protection: moving further alerts into the daily digest", "user_id", userID)
+			}
+			sub.AggregationMode = "daily"
+			deferred = true
+		}
 	}
-	if count > 50 { // Max 50 alerts per hour
-		if count == 51 {
-			slog.Warn("Flood Protection: Throttling alerts for user", "user_id", userID)
+	uncount := func() {
+		if counted {
+			w.Redis.Decr(ctx, floodKey)
 		}
-		// A pending claim left by a dead worker is an alert already admitted: keep
-		// retrying it until the hour passes instead of dropping it.
-		var status string
-		err := w.Pool.QueryRow(ctx, "SELECT status FROM alert_history WHERE user_id = $1 AND cve_id = $2", userID, cve.ID).Scan(&status)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return false, nil
-		case err != nil:
-			return false, fmt.Errorf("read alert claim for throttled user %d, %s: %w", userID, cve.CVEID, err)
-		case status == "pending":
-			return false, fmt.Errorf("alert for user %d, %s is claimed but throttled; retrying", userID, cve.CVEID)
-		}
-		return false, nil
 	}
 
 	var claimID int
 	err := w.Pool.QueryRow(ctx, claimAlertSQL, userID, cve.ID).Scan(&claimID)
 	if err != nil {
-		w.Redis.Decr(ctx, floodKey)
+		uncount()
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return false, fmt.Errorf("claim alert for user %d, %s: %w", userID, cve.CVEID, err)
 		}
@@ -557,8 +558,8 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		cve.OSINTData = w.fetchOSINTLinks(ctx, cve.CVEID)
 	}
 
-	if !w.bufferAlert(ctx, userID, cve, sub, email, assetName) {
-		w.Redis.Decr(ctx, floodKey)
+	if !w.routeAlert(ctx, userID, cve, sub, email, assetName, deferred) {
+		uncount()
 		if _, delErr := w.Pool.Exec(ctx, "DELETE FROM alert_history WHERE id = $1", claimID); delErr != nil {
 			return false, fmt.Errorf("alert delivery failed for user %d, %s and its claim could not be released: %w", userID, cve.CVEID, delErr)
 		}

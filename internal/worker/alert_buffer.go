@@ -87,8 +87,20 @@ func windowEnd(window time.Duration) time.Time {
 }
 
 func (w *Worker) bufferAlert(ctx context.Context, userID int, cve *models.CVE, sub models.UserSubscription, email, assetName string) bool {
+	return w.routeAlert(ctx, userID, cve, sub, email, assetName, false)
+}
+
+// sendsImmediately reports whether an alert skips the buffer: instant
+// subscriptions and critical CVEs (CVSS >= 9) are sent at once.
+func sendsImmediately(sub models.UserSubscription, cve *models.CVE) bool {
+	return sub.AggregationMode == "instant" || sub.AggregationMode == "" || cve.CVSSScore >= 9.0
+}
+
+// routeAlert sends or buffers an alert. deferred (flood protection) buffers it
+// in sub.AggregationMode even when it would otherwise be sent at once.
+func (w *Worker) routeAlert(ctx context.Context, userID int, cve *models.CVE, sub models.UserSubscription, email, assetName string, deferred bool) bool {
 	// Mode-Based Routing:
-	if sub.AggregationMode == "instant" || sub.AggregationMode == "" || cve.CVSSScore >= 9.0 {
+	if !deferred && sendsImmediately(sub, cve) {
 		return w.sendAlert(ctx, sub, cve, email, assetName)
 	}
 

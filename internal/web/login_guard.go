@@ -2,13 +2,17 @@ package web
 
 import (
 	"context"
+	"cve-tracker/internal/auth"
+	"cve-tracker/internal/config"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +81,72 @@ func loginIPFailureKey(clientIP string) string {
 func loginAccountFailureKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
 	return "login_failures_acct:" + hex.EncodeToString(sum[:])
+}
+
+// A login device is a browser that already entered the right password for an
+// account. It is only held to the per-IP limit, so an attacker who fails the
+// account-wide limit on purpose cannot lock the real user out.
+const (
+	loginDeviceCookie = "vfx_login_device"
+	loginDeviceTTL    = 90 * 24 * time.Hour
+)
+
+func loginDeviceKey(token string) string {
+	return "login_device:" + token
+}
+
+// loginDeviceUserID returns the account a login with this email reaches, picked
+// like auth.Login does when emails differ only by case.
+func (a *App) loginDeviceUserID(ctx context.Context, email string) (int, bool) {
+	var id int
+	err := a.Pool.QueryRow(ctx, "SELECT id FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1",
+		auth.NormalizeEmail(email), strings.TrimSpace(email)).Scan(&id)
+	return id, err == nil
+}
+
+// isLoginDevice reports whether this browser holds a device token for the
+// account the email reaches. Tokens are bound to the user ID, so a re-registered
+// or case-colliding address does not inherit them.
+func (a *App) isLoginDevice(r *http.Request, email string) bool {
+	c, err := r.Cookie(loginDeviceCookie)
+	if err != nil || a.Redis == nil || len(c.Value) != 64 {
+		return false
+	}
+	stored, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result()
+	if err != nil {
+		return false
+	}
+	id, ok := a.loginDeviceUserID(r.Context(), email)
+	return ok && stored == strconv.Itoa(id)
+}
+
+// rememberLoginDevice marks this browser as a login device of the user.
+func (a *App) rememberLoginDevice(w http.ResponseWriter, r *http.Request, userID int) {
+	if a.Redis == nil {
+		return
+	}
+	if c, err := r.Cookie(loginDeviceCookie); err == nil {
+		if v, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result(); err == nil && v == strconv.Itoa(userID) {
+			return
+		}
+	}
+	token, err := auth.GenerateToken()
+	if err != nil {
+		return
+	}
+	if err := a.Redis.Set(r.Context(), loginDeviceKey(token), strconv.Itoa(userID), loginDeviceTTL).Err(); err != nil {
+		log.Printf("Redis error saving login device: %v", err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure follows SECURE_COOKIE like the session cookie; HttpOnly and SameSite are set
+		Name:     loginDeviceCookie,
+		Value:    token,
+		Path:     "/login",
+		MaxAge:   int(loginDeviceTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   config.AppConfig.SecureCookie,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func settingsFailureKey(userID int) string {

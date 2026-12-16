@@ -159,6 +159,25 @@
             </form>
         </div>
 
+        <!-- RSS Feed -->
+        <div class="glass rounded-[2rem] border border-white/10 overflow-hidden shadow-xl p-8">
+            <h3 class="font-display font-medium tracking-wide flex items-center gap-2 mb-6 text-xl border-b border-white/5 pb-4 text-white">
+                <span class="material-symbols-outlined text-primary" aria-hidden="true">rss_feed</span>
+                RSS Feed
+            </h3>
+            <p class="text-sm text-gray-400 mb-4">CVEs matching your monitors. Keep this URL private: anyone with it can read your feed.</p>
+            {{if .FeedURL}}
+            <label for="feed_url" class="text-[10px] font-label font-bold tracking-[0.15em] uppercase text-gray-500 block mb-2">Feed URL</label>
+            <input id="feed_url" type="text" readonly value="{{.FeedURL}}" class="w-full bg-white/5 border border-white/10 px-4 py-3 rounded-xl text-sm text-white font-mono mb-4">
+            {{end}}
+            <form action="/settings/feed" method="POST">
+                {{.csrfField}}
+                <button type="submit" class="bg-white/5 border border-white/10 text-white font-label font-bold uppercase tracking-widest text-[10px] py-3 px-8 rounded-xl transition-all duration-200 hover:bg-white/10 active:scale-95">
+                    {{if .FeedURL}}Regenerate URL{{else}}Create Feed URL{{end}}
+                </button>
+            </form>
+        </div>
+
         <!-- Danger Zone -->
         <div class="bg-surface rounded-xl border border-error/50 overflow-hidden shadow-xl p-6 relative">
             <div class="absolute inset-0 bg-error/5 pointer-events-none"></div>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -138,6 +139,33 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// The server's 60s WriteTimeout would cut the stream: bound each write with
+	// its own deadline instead, and clear it between writes, so a stuck client is
+	// still dropped but an idle stream is not.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	send := func(format string, args ...any) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+		_, err := fmt.Fprintf(w, format, args...)
+		if err == nil {
+			flusher.Flush()
+		}
+		_ = rc.SetWriteDeadline(time.Time{})
+		return err == nil
+	}
+	// The stream outlives the request timeout, so it re-checks that its session
+	// was not revoked (password change, logout elsewhere) before every write.
+	sessionID := ""
+	if session, err := a.SessionStore.Get(r, "vulfixx-session"); err == nil {
+		sessionID = session.ID
+	}
+	sessionAlive := func() bool {
+		if sessionID == "" {
+			return true // cookie sessions cannot be revoked server-side
+		}
+		n, err := a.Redis.Exists(r.Context(), "vulfixx_session:"+sessionID).Result()
+		return err != nil || n > 0
+	}
 
 	sub, ok := a.Redis.(interface {
 		Subscribe(ctx context.Context, channels ...string) *redis.PubSub
@@ -153,13 +181,25 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 	ch := pubsub.Channel()
 
 	// Send initial comment to establish connection
-	_, _ = fmt.Fprint(w, ": ok\n\n")
-	flusher.Flush()
+	if !send(": ok\n\n") {
+		return
+	}
+
+	// A comment line every 30s keeps proxies from closing an idle stream.
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
 
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-ping.C:
+			if !sessionAlive() {
+				return
+			}
+			if !send(": ping\n\n") {
+				return
+			}
 		case msg, ok := <-ch:
 			if !ok {
 				return
@@ -176,13 +216,23 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Send event
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg.Payload)
-			flusher.Flush()
+			if !sessionAlive() {
+				return
+			}
+			if !send("data: %s\n\n", msg.Payload) {
+				return
+			}
 		}
 	}
 }
 
 const maxSSEStreamsPerUser = 3
+
+// activityStreamPath is exempt from the request timeout (see Routes).
+const activityStreamPath = "/api/activity/stream"
+
+// sseWriteTimeout bounds one write to an activity stream.
+const sseWriteTimeout = 30 * time.Second
 
 var (
 	sseMu      sync.Mutex
