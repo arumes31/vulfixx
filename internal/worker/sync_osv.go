@@ -12,10 +12,13 @@ import (
 
 	"cve-tracker/internal/models"
 
-	"github.com/jackc/pgx/v5"
 )
 
 const osvConcurrency = 10
+
+// osvInterval: 1000 CVEs per run every 2h re-checks ~12k CVEs a day, one pass
+// over ~400k CVEs in about 33 days, in step with the 30-day refresh below.
+const osvInterval = 2 * time.Hour
 
 type osvRange struct {
 	Type   string              `json:"type"`
@@ -38,10 +41,10 @@ type osvResponse struct {
 }
 
 func (w *Worker) syncOSVPeriodically(ctx context.Context) {
-	w.waitUntilNextRun(ctx, "osv_sync", 12*time.Hour, 3*time.Minute)
+	w.waitUntilNextRun(ctx, "osv_sync", osvInterval, 3*time.Minute)
 	w.runWithLock(ctx, "osv_sync", 30*time.Minute, w.syncOSV)
 
-	ticker := w.TickerFactory(12 * time.Hour)
+	ticker := w.TickerFactory(osvInterval)
 	defer ticker.Stop()
 
 	for {
@@ -147,60 +150,32 @@ func (w *Worker) syncOSV(ctx context.Context) {
 		return
 	}
 
-	tx, err := w.Pool.Begin(ctx)
-	if err != nil {
-		slog.Error("Worker: [ERROR] Failed to begin transaction for OSV updates", "error", err)
-		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+	// One statement per row, no shared transaction: a single bad row must not roll
+	// back the run, or the same CVEs are picked again forever.
 	count := 0
-	batch := &pgx.Batch{}
 	for _, item := range updates {
+		var err error
 		if item.hasData && item.changed {
 			dataJSON, marshalErr := json.Marshal(item.osvData)
 			if marshalErr != nil {
-				slog.Error("Worker: [ERROR] Failed to marshal OSV data in batch", "error", marshalErr, "cve_id", item.cve.CVEID, "osvData", item.osvData)
-				continue
-			}
-			batch.Queue("UPDATE cves SET osv_data = $1, osv_last_updated = NOW(), vendor = $2, product = $3, affected_products = $4 WHERE id = $5",
-				dataJSON, item.cve.Vendor, item.cve.Product, item.cve.AffectedProducts, item.cve.ID)
-		} else {
-			batch.Queue(osvStampSQL(item.failed), item.cve.ID)
-		}
-	}
-
-	br := tx.SendBatch(ctx, batch)
-	if br != nil {
-		for i := 0; i < len(updates); i++ {
-			if _, err := br.Exec(); err == nil {
-				count++
-			}
-		}
-		_ = br.Close()
-	} else {
-		// Fallback for mocks/drivers that don't support batching
-		for _, item := range updates {
-			var err error
-			if item.hasData && item.changed {
-				dataJSON, marshalErr := json.Marshal(item.osvData)
-				if marshalErr != nil {
-					slog.Error("Worker: [ERROR] Failed to marshal OSV data in fallback", "error", marshalErr, "cve_id", item.cve.CVEID, "osvData", item.osvData)
-					continue
-				}
-				_, err = tx.Exec(ctx, "UPDATE cves SET osv_data = $1, osv_last_updated = NOW(), vendor = $2, product = $3, affected_products = $4 WHERE id = $5",
-					dataJSON, item.cve.Vendor, item.cve.Product, item.cve.AffectedProducts, item.cve.ID)
+				slog.Error("Worker: [ERROR] Failed to marshal OSV data", "error", marshalErr, "cve_id", item.cve.CVEID)
+				_, err = w.Pool.Exec(ctx, osvStampSQL(true), item.cve.ID)
 			} else {
-				_, err = tx.Exec(ctx, osvStampSQL(item.failed), item.cve.ID)
+				_, err = w.Pool.Exec(ctx, "UPDATE cves SET osv_data = $1, osv_last_updated = NOW(), vendor = $2, product = $3, affected_products = $4 WHERE id = $5",
+					dataJSON, item.cve.Vendor, item.cve.Product, item.cve.AffectedProducts, item.cve.ID)
 			}
-			if err == nil {
-				count++
-			}
+		} else {
+			_, err = w.Pool.Exec(ctx, osvStampSQL(item.failed), item.cve.ID)
 		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		slog.Error("Worker: [ERROR] Failed to commit OSV updates", "error", err)
+		if err != nil {
+			slog.Error("Worker: [ERROR] Failed to save OSV result", "cve_id", item.cve.CVEID, "error", err)
+			// Still stamp it, so a row that cannot be saved leaves the head of the queue.
+			if _, err := w.Pool.Exec(ctx, osvStampSQL(true), item.cve.ID); err != nil {
+				slog.Error("Worker: [ERROR] Failed to stamp OSV failure", "cve_id", item.cve.CVEID, "error", err)
+			}
+			continue
+		}
+		count++
 	}
 
 	w.updateTaskStats(ctx, "osv_sync")

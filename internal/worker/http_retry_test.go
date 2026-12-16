@@ -223,3 +223,35 @@ func TestWorkerSync_GitHub_RateLimit(t *testing.T) {
 		t.Errorf("unmet expectations: %v", err)
 	}
 }
+
+func TestRetryAfter(t *testing.T) {
+	for header, want := range map[string]time.Duration{"": 5 * time.Second, "0": 5 * time.Second, "-3": 5 * time.Second, "abc": 5 * time.Second, "7": 7 * time.Second} {
+		resp := &http.Response{Header: http.Header{"Retry-After": []string{header}}}
+		if got := retryAfter(resp, 5*time.Second); got != want {
+			t.Errorf("Retry-After %q: got %v, want %v", header, got, want)
+		}
+	}
+}
+
+// The last attempt returns its response unread and does not wait again.
+func TestDoWithRetry_LastAttemptReturnsResponse(t *testing.T) {
+	calls := 0
+	client := &MockHTTPClient{DoFunc: func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("slow down"))}, nil
+	}}
+	start := time.Now()
+	resp, err := DoWithRetry(context.Background(), client, RetryConfig{
+		MaxRetries:  2,
+		ShouldRetry: func(*http.Response, error, int) (bool, time.Duration) { return true, 50 * time.Millisecond },
+	}, func() (*http.Request, error) { return http.NewRequest("GET", "http://example.invalid", nil) })
+	if err != nil || resp == nil {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if body, _ := io.ReadAll(resp.Body); string(body) != "slow down" {
+		t.Errorf("last response body should be readable, got %q", body)
+	}
+	if calls != 2 || time.Since(start) > 40*time.Millisecond*2 {
+		t.Errorf("calls=%d elapsed=%v: expected 2 calls and a single wait", calls, time.Since(start))
+	}
+}

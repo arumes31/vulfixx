@@ -3,7 +3,7 @@ package web
 import (
 	"context"
 	"cve-tracker/internal/db"
-	"cve-tracker/internal/models"
+	"cve-tracker/internal/security"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -262,6 +262,7 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 	// never fired.
 	t.Run("SubscriptionsHandler_POST_EncryptsSlackWebhook", func(t *testing.T) {
 		t.Setenv("SESSION_KEY", "THIS_IS_A_MOCK_SESSION_KEY_32_BY")
+		t.Setenv("ENCRYPTION_KEY", "THIS_IS_A_MOCK_ENCRYPTION_KEY_32")
 		mock, err := db.SetupTestDB()
 		if err != nil {
 			t.Fatalf("failed to setup mock db: %v", err)
@@ -361,6 +362,7 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 
 	t.Run("UpdateSubscriptionHandler_Success", func(t *testing.T) {
 		t.Setenv("SESSION_KEY", "THIS_IS_A_MOCK_SESSION_KEY_32_BY")
+		t.Setenv("ENCRYPTION_KEY", "THIS_IS_A_MOCK_ENCRYPTION_KEY_32")
 		mock, err := db.SetupTestDB()
 		if err != nil {
 			t.Fatalf("failed to setup mock db: %v", err)
@@ -585,11 +587,11 @@ func (e encryptedWebhookArg) Match(v interface{}) bool {
 		e.t.Errorf("webhook URL stored as plaintext, expected encrypted ciphertext")
 		return false
 	}
-	dec, err := models.DecryptWebhook(s)
-	if err != nil {
-		e.t.Errorf("stored webhook URL failed to decrypt: %v", err)
+	if !security.IsSealed(s) {
+		e.t.Errorf("stored webhook URL is not sealed with ENCRYPTION_KEY: %q", s)
 		return false
 	}
+	dec := security.OpenSecret(s)
 	if dec != e.plaintext {
 		e.t.Errorf("decrypted webhook = %q, want %q", dec, e.plaintext)
 		return false

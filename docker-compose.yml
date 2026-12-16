@@ -74,8 +74,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15m # first start after an image bump runs pg_upgrade + VACUUM/REINDEX
-    ports:
-       - "127.0.0.1:5432:5432"  # Local development only
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
@@ -87,8 +85,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    ports:
-      - "127.0.0.1:6379:6379"  # Local development only
     volumes:
       - ./data/redis:/data
     restart: unless-stopped

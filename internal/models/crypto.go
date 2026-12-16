@@ -3,7 +3,6 @@ package models
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -69,22 +68,8 @@ func getCipher() (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-func EncryptWebhook(plaintext string) (string, error) {
-	if plaintext == "" {
-		return "", nil
-	}
-	gcm, err := getCipher()
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return base64.URLEncoding.EncodeToString(ciphertext), nil
-}
-
+// DecryptWebhook opens webhook URLs written by the legacy SESSION_KEY scheme.
+// New values are sealed with security.SealSecret; the worker re-seals old rows.
 func DecryptWebhook(cryptoText string) (string, error) {
 	if cryptoText == "" {
 		return "", nil

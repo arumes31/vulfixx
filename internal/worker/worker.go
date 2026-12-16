@@ -79,6 +79,12 @@ func (w *Worker) Start(ctx context.Context) {
 	slog.Info("Worker: Starting background tasks...")
 
 	w.initLimiters()
+	// In the background with a bound: a locked row must not hold up every task.
+	go func() {
+		resealCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		w.resealLegacyWebhooks(resealCtx)
+	}()
 
 	// Test LLM connectivity on startup if provider is configured
 	go func() {

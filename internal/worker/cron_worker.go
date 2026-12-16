@@ -32,7 +32,14 @@ func (w *Worker) startIntelligenceEnrichmentTask(ctx context.Context) {
 		slog.Info("Worker: [CRON] Large backlog detected, setting enrichment frequency", "missing_count", missingCount, "interval", interval)
 	}
 
-	timer := time.NewTimer(interval)
+	// Honour the last run across restarts (like waitUntilNextRun, which would block
+	// the on-demand queue below), or every deploy pushes the next run a full interval out.
+	first := interval
+	var lastRun time.Time
+	if err := w.Pool.QueryRow(ctx, "SELECT last_run FROM worker_sync_stats WHERE task_name = 'intelligence_enrichment'").Scan(&lastRun); err == nil {
+		first = min(max(time.Until(lastRun.Add(interval)), 10*time.Second), interval)
+	}
+	timer := time.NewTimer(first)
 	defer timer.Stop()
 
 	for {
@@ -102,6 +109,8 @@ func (w *Worker) enrichMissingIntelligence(ctx context.Context) {
 	}
 
 	w.processEnrichmentRows(ctx, cves, total)
+	// Only the scheduled run counts for the health check; on-demand enrichment must not mask a dead cron.
+	w.updateTaskStats(ctx, "intelligence_enrichment")
 }
 
 func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, total int) {
@@ -197,7 +206,6 @@ func (w *Worker) processEnrichmentRows(ctx context.Context, cves []models.CVE, t
 		}
 	}
 
-	w.updateTaskStats(ctx, "intelligence_enrichment")
 	if count > 0 {
 		slog.Info("Worker: [CRON] Intelligence enrichment complete", "count", count, "llm_count", llmCount, "heuristic_count", heuristicCount, "duration", time.Since(start))
 	}
