@@ -1,0 +1,54 @@
+{
+  "unit": "internal/models/",
+  "files": 10,
+  "fingerprint": "fa741c3801a3e79d",
+  "file_sha256": {
+    "go.mod": "029488227a9f7efe47a816842d3f8eaf776233def32046224ac9a259338a98bf",
+    "go.sum": "da581badf971c88c9e912046f001766ebce1b1a78d79a03aab9c995f6175fffa",
+    "internal/models/crypto.go": "027d5a227f78adfdada6bc6f93db6408498348d248d7085e54d4958dc616f1c8",
+    "internal/models/crypto_cache_test.go": "de3d3d3f93271d0441ca3ba91a095c8ff86cf96ccb0d0ec0c3b0ab584f7a6045",
+    "internal/models/crypto_test.go": "8509a4fad3c4ec06f497b0643df8be1a586c91668f3a07b58b252bfe0f7db82f",
+    "internal/models/cwe.go": "633100fdc25476a10302dba469dc521275d959b63ed96754aafbce4a57efee53",
+    "internal/models/fuzz_test.go": "a3affc3a0b4f6821f3a2a8b4badcfb4a5e6bcbba621da3961a0d90d56cc77858",
+    "internal/models/models.go": "f435dfd9787972f097d2902b1aebc0b51867bab8fe23290dcf4c587773cf3725",
+    "internal/models/models_test.go": "b68f4a499f823d40899ded6028ceae2b0e9c50eff9df267cb1e5285f69899f91",
+    "internal/models/port_shim.go": "875d42006f7f73f29736b0e0568bf8dc1288fe53bf6a270943c9f52521f9557a"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null,
+    "localtime": "Etc/UTC"
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 5463,
+  "cases_hash": "d5c9b1221d5a6e1e",
+  "generated": 5463,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "runtime": {
+    "program": "go",
+    "version": "go version go1.27.5 linux/amd64"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      ".",
+      "--inputs",
+      "inputs.jsonl"
+    ],
+    "cwd": "."
+  }
+}

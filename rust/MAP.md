@@ -5,7 +5,7 @@ Order from `rust-anything analyze --whole-app`. State: todo, porting, gate, done
 | Wave | Unit | Lines | Crate | State | Notes |
 | ---: | --- | ---: | --- | --- | --- |
 | 0 | internal/security | 172 | rust/security-rs | done | Encrypt kept out of diff (random nonce), round-trip tested |
-| 0 | internal/models | 674 | | todo | |
+| 0 | internal/models | 674 | rust/models-rs | done | CVE methods via internal/models/port_shim.go (delete at lift), recorded on 280 real CVEs; DB types (Scan/Value, User, Team...) move with internal/db |
 | 0 | cmd/healthcheck | 49 | | todo | |
 | 1 | internal/config | 263 | | todo | |
 | 1 | internal/db | 453 | | todo | goose-compatible migrations |

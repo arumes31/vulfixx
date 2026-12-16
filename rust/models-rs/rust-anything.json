@@ -1,0 +1,271 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "internal/models/",
+  "language": "go",
+  "kind": "ffi",
+  "crate_name": "models-rs",
+  "exports": [
+    {
+      "name": "DecryptWebhook",
+      "file": "internal/models/crypto.go",
+      "line": 73,
+      "params": [
+        {
+          "name": "cryptoText",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string, error)",
+      "prototype": "func DecryptWebhook(cryptoText string) (string, error)"
+    },
+    {
+      "name": "GetCWEName",
+      "file": "internal/models/cwe.go",
+      "line": 50,
+      "params": [
+        {
+          "name": "cweID",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "existingName",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func GetCWEName(cweID, existingName string) string"
+    },
+    {
+      "name": "ParseCPE",
+      "file": "internal/models/models.go",
+      "line": 563,
+      "params": [
+        {
+          "name": "cpe",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "[string, string, string, string]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string, string, string, string)",
+      "prototype": "func ParseCPE(cpe string) (vendor, product, version, cpeType string)"
+    },
+    {
+      "name": "NormalizeName",
+      "file": "internal/models/models.go",
+      "line": 634,
+      "params": [
+        {
+          "name": "name",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func NormalizeName(name string) string"
+    },
+    {
+      "name": "PortCVEDetectedProduct",
+      "file": "internal/models/port_shim.go",
+      "line": 21,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "[string, string]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string, string)",
+      "prototype": "func PortCVEDetectedProduct(cveJSON string) (string, string)"
+    },
+    {
+      "name": "PortCVEAffectedProducts",
+      "file": "internal/models/port_shim.go",
+      "line": 30,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func PortCVEAffectedProducts(cveJSON string) string"
+    },
+    {
+      "name": "PortCVELineage",
+      "file": "internal/models/port_shim.go",
+      "line": 39,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func PortCVELineage(cveJSON string) string"
+    },
+    {
+      "name": "PortCVECPEs",
+      "file": "internal/models/port_shim.go",
+      "line": 48,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func PortCVECPEs(cveJSON string) string"
+    },
+    {
+      "name": "PortCVEAddAffectedProduct",
+      "file": "internal/models/port_shim.go",
+      "line": 57,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "vendor",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "product",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "version",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "unconfirmed",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "bool"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func PortCVEAddAffectedProduct(cveJSON, vendor, product, version string, unconfirmed bool) string"
+    },
+    {
+      "name": "PortCVEVendorAdvisory",
+      "file": "internal/models/port_shim.go",
+      "line": 67,
+      "params": [
+        {
+          "name": "cveJSON",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "vendor",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func PortCVEVendorAdvisory(cveJSON, vendor string) string"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "NewTeamWithInviteCode",
+      "file": "internal/models/models.go",
+      "line": 624,
+      "reason": "uses the type `Team`, which is not a struct of plain fields declared in this file"
+    }
+  ]
+}
