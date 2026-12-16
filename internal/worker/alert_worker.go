@@ -229,6 +229,7 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 		JOIN assets a ON ak.asset_id = a.id
 		JOIN users u ON a.user_id = u.id
 		WHERE u.is_email_verified = TRUE
+		  AND (a.team_id IS NULL OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = a.team_id AND tm.user_id = a.user_id))
 		  AND $1 ILIKE '%' || REPLACE(REPLACE(REPLACE(ak.keyword, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
 	`, cve.Description)
 	if err != nil {

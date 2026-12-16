@@ -84,28 +84,34 @@ func TestLogin_KnownDeviceSkipsAccountLockout(t *testing.T) {
 	defer func() { db.Pool = oldPool }()
 	app := setupTestApp(t, mock)
 	ctx := context.Background()
-	acct := loginAccountFailureKey("victim@example.com")
-	app.Redis.Set(ctx, acct, loginAccountMaxFailures, time.Minute)
+	app.Redis.Set(ctx, loginAccountFailureKey("victim@example.com"), loginAccountMaxFailures, time.Minute)
 
 	token := strings.Repeat("ab", 32)
-	app.Redis.Set(ctx, loginDeviceKey(token), acct, time.Minute)
+	device := []*http.Cookie{{Name: loginDeviceCookie, Value: token}}
+	app.Redis.Set(ctx, loginDeviceKey(token), "42", time.Minute)
+	deviceLookup := func(id int) {
+		mock.ExpectQuery("SELECT id FROM users WHERE lower\\(email\\)").
+			WithArgs("victim@example.com", "victim@example.com").
+			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(id))
+	}
+
+	deviceLookup(42)
 	mock.ExpectQuery("SELECT id, email, password_hash").
 		WithArgs("victim@example.com", "victim@example.com").
 		WillReturnError(errors.New("no rows"))
-
-	rr := postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, []*http.Cookie{{Name: loginDeviceCookie, Value: token}})
+	rr := postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, device)
 	if !strings.Contains(rr.Body.String(), "Invalid credentials") {
 		t.Errorf("known device was locked out: want the password to be checked")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("password was not checked: %v", err)
-	}
 
-	// The token of another account does not help.
-	app.Redis.Set(ctx, loginDeviceKey(token), loginAccountFailureKey("other@example.com"), time.Minute)
-	rr = postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, []*http.Cookie{{Name: loginDeviceCookie, Value: token}})
+	// A token of another user (e.g. a former owner of the address) does not help.
+	deviceLookup(43)
+	rr = postLogin(app, url.Values{"email": {"victim@example.com"}, "password": {"wrong"}}, device)
 	if !strings.Contains(rr.Body.String(), "Too many attempts") {
-		t.Errorf("device of another account bypassed the lockout")
+		t.Errorf("device of another user bypassed the lockout")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
 	}
 }
 

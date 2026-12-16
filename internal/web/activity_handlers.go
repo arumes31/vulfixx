@@ -144,6 +144,19 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	extendDeadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout)) }
 	extendDeadline()
+	// The stream outlives the request timeout, so it re-checks that its session
+	// was not revoked (password change, logout elsewhere) before every write.
+	sessionID := ""
+	if session, err := a.SessionStore.Get(r, "vulfixx-session"); err == nil {
+		sessionID = session.ID
+	}
+	sessionAlive := func() bool {
+		if sessionID == "" {
+			return true // cookie sessions cannot be revoked server-side
+		}
+		n, err := a.Redis.Exists(r.Context(), "vulfixx_session:"+sessionID).Result()
+		return err != nil || n > 0
+	}
 
 	sub, ok := a.Redis.(interface {
 		Subscribe(ctx context.Context, channels ...string) *redis.PubSub
@@ -171,6 +184,9 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			if !sessionAlive() {
+				return
+			}
 			extendDeadline()
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
@@ -192,6 +208,9 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Send event
+			if !sessionAlive() {
+				return
+			}
 			extendDeadline()
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg.Payload); err != nil {
 				return

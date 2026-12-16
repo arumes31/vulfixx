@@ -338,6 +338,7 @@ func expectDeleteUser(mock pgxmock.PgxPoolIface, userID int, keepAdmins bool, de
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(array_agg\\(team_id\\)").WithArgs(userID).
 		WillReturnRows(pgxmock.NewRows([]string{"team_ids"}).AddRow([]int32{7}))
+	mock.ExpectExec("UPDATE assets SET user_id = NULL").WithArgs(userID, keepAdmins).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	del := mock.ExpectExec("DELETE FROM users WHERE id =").WithArgs(userID, keepAdmins)
 	if delErr != nil {
 		del.WillReturnError(delErr)

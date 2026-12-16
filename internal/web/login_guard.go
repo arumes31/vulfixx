@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,26 +95,46 @@ func loginDeviceKey(token string) string {
 	return "login_device:" + token
 }
 
-// isLoginDevice reports whether this browser holds a device token for the account.
-func (a *App) isLoginDevice(r *http.Request, acctKey string) bool {
+// loginDeviceUserID returns the account a login with this email reaches, picked
+// like auth.Login does when emails differ only by case.
+func (a *App) loginDeviceUserID(ctx context.Context, email string) (int, bool) {
+	var id int
+	err := a.Pool.QueryRow(ctx, "SELECT id FROM users WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1",
+		auth.NormalizeEmail(email), strings.TrimSpace(email)).Scan(&id)
+	return id, err == nil
+}
+
+// isLoginDevice reports whether this browser holds a device token for the
+// account the email reaches. Tokens are bound to the user ID, so a re-registered
+// or case-colliding address does not inherit them.
+func (a *App) isLoginDevice(r *http.Request, email string) bool {
 	c, err := r.Cookie(loginDeviceCookie)
 	if err != nil || a.Redis == nil || len(c.Value) != 64 {
 		return false
 	}
-	v, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result()
-	return err == nil && subtle.ConstantTimeCompare([]byte(v), []byte(acctKey)) == 1
+	stored, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result()
+	if err != nil {
+		return false
+	}
+	id, ok := a.loginDeviceUserID(r.Context(), email)
+	return ok && stored == strconv.Itoa(id)
 }
 
-// rememberLoginDevice marks this browser as a login device of the account.
-func (a *App) rememberLoginDevice(w http.ResponseWriter, r *http.Request, acctKey string) {
-	if a.Redis == nil || a.isLoginDevice(r, acctKey) {
+// rememberLoginDevice marks this browser as a login device of the user.
+func (a *App) rememberLoginDevice(w http.ResponseWriter, r *http.Request, userID int) {
+	if a.Redis == nil {
 		return
+	}
+	if c, err := r.Cookie(loginDeviceCookie); err == nil {
+		if v, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result(); err == nil && v == strconv.Itoa(userID) {
+			return
+		}
 	}
 	token, err := auth.GenerateToken()
 	if err != nil {
 		return
 	}
-	if err := a.Redis.Set(r.Context(), loginDeviceKey(token), acctKey, loginDeviceTTL).Err(); err != nil {
+	if err := a.Redis.Set(r.Context(), loginDeviceKey(token), strconv.Itoa(userID), loginDeviceTTL).Err(); err != nil {
 		log.Printf("Redis error saving login device: %v", err)
 		return
 	}

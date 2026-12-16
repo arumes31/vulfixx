@@ -501,6 +501,15 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(array_agg(team_id), '{}') FROM team_members WHERE user_id = $1", userID).Scan(&teamIDs); err != nil {
 		return false, err
 	}
+	// Team rows the user wrote belong to the team: keep them by clearing their
+	// author, so the user delete below only cascades to personal rows.
+	if _, err := tx.Exec(ctx, `
+		WITH deletable AS (SELECT 1 FROM users WHERE id = $1 AND (is_admin = FALSE OR NOT $2)),
+		a AS (UPDATE assets SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable)),
+		s AS (UPDATE user_cve_status SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable))
+		UPDATE cve_notes SET user_id = NULL WHERE user_id = $1 AND team_id IS NOT NULL AND EXISTS (SELECT 1 FROM deletable)`, userID, keepAdmins); err != nil {
+		return false, err
+	}
 	res, err := tx.Exec(ctx, "DELETE FROM users WHERE id = $1 AND (is_admin = FALSE OR NOT $2)", userID, keepAdmins)
 	if err != nil {
 		return false, err
