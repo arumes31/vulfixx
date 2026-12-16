@@ -117,7 +117,7 @@ func (a *App) rememberLoginDevice(w http.ResponseWriter, r *http.Request, acctKe
 		log.Printf("Redis error saving login device: %v", err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure follows SECURE_COOKIE like the session cookie; HttpOnly and SameSite are set
 		Name:     loginDeviceCookie,
 		Value:    token,
 		Path:     "/login",
