@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -138,6 +139,11 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// The server's 60s WriteTimeout would cut the stream: give each write its own
+	// deadline instead, so a stuck client is still dropped.
+	rc := http.NewResponseController(w)
+	extendDeadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout)) }
+	extendDeadline()
 
 	sub, ok := a.Redis.(interface {
 		Subscribe(ctx context.Context, channels ...string) *redis.PubSub
@@ -156,10 +162,20 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, ": ok\n\n")
 	flusher.Flush()
 
+	// A comment line every 30s keeps proxies from closing an idle stream.
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-ping.C:
+			extendDeadline()
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
 		case msg, ok := <-ch:
 			if !ok {
 				return
@@ -176,13 +192,22 @@ func (a *App) ActivityStreamHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Send event
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg.Payload)
+			extendDeadline()
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg.Payload); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}
 }
 
 const maxSSEStreamsPerUser = 3
+
+// activityStreamPath is exempt from the request timeout (see Routes).
+const activityStreamPath = "/api/activity/stream"
+
+// sseWriteTimeout bounds one write to an activity stream.
+const sseWriteTimeout = 30 * time.Second
 
 var (
 	sseMu      sync.Mutex

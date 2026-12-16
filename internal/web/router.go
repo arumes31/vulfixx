@@ -31,7 +31,18 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	r.Use(middleware.Recoverer)
 	r.Use(app.ProxyMiddleware)
 	r.Use(app.SecurityHeadersMiddleware)
-	r.Use(middleware.Timeout(60 * time.Second))
+	// Every request gets 60s, except the activity stream, which stays open.
+	timeout := middleware.Timeout(60 * time.Second)
+	r.Use(func(next http.Handler) http.Handler {
+		limited := timeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == activityStreamPath {
+				next.ServeHTTP(w, r)
+				return
+			}
+			limited.ServeHTTP(w, r)
+		})
+	})
 
 	// Public routes
 	r.Method("GET", "/", app.RateLimitMiddleware(http.HandlerFunc(app.IndexHandler)))
@@ -78,11 +89,12 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 		r.Method("GET", "/export", app.RateLimitMiddleware(http.HandlerFunc(app.ExportCVEsHandler)))
 		r.Handle("/activity", app.RateLimitMiddleware(http.HandlerFunc(app.ActivityLogHandler)))
 		r.Method("GET", "/activity/export", app.RateLimitMiddleware(http.HandlerFunc(app.ExportActivityLogHandler)))
-		r.Handle("/api/activity/stream", app.RateLimitMiddleware(http.HandlerFunc(app.ActivityStreamHandler)))
+		r.Handle(activityStreamPath, app.RateLimitMiddleware(http.HandlerFunc(app.ActivityStreamHandler)))
 		r.Handle("/alerts", app.RateLimitMiddleware(http.HandlerFunc(app.AlertHistoryHandler)))
 		r.Handle("/settings", app.RateLimitMiddleware(http.HandlerFunc(app.SettingsHandler)))
 		r.Method("POST", "/settings/totp/generate", app.RateLimitMiddleware(http.HandlerFunc(app.GenerateTOTPHandler)))
 		r.Method("POST", "/settings/totp/verify", app.RateLimitMiddleware(http.HandlerFunc(app.VerifyTOTPHandler)))
+		r.Method("POST", "/settings/feed", app.RateLimitMiddleware(http.HandlerFunc(app.RegenerateFeedTokenHandler)))
 		r.Method("POST", "/settings/password", app.RateLimitMiddleware(http.HandlerFunc(app.ChangePasswordHandler)))
 		r.Method("POST", "/settings/email", app.RateLimitMiddleware(http.HandlerFunc(app.ChangeEmailHandler)))
 		r.Method("POST", "/settings/delete", app.RateLimitMiddleware(http.HandlerFunc(app.DeleteAccountHandler)))

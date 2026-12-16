@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -49,15 +48,32 @@ func TestWorker_FloodProtection(t *testing.T) {
 	// 2. Flood it
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
 	rdb.Set(ctx, floodKey, 50, 0)
+	third := &models.CVE{ID: 3, CVEID: "CVE-2024-0003", CVSSScore: 7.0}
+	expectClaim(mock, userID, third.ID, 3)
+	expectSent(mock, 3)
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, third, sub, "test@example.com", "", nil); !ok || err != nil {
+		t.Errorf("hourly alert past the cap = (%v, %v), want (true, nil)", ok, err)
+	}
 
-	// A different CVE, so only the flood limit (not the history claim) can stop it.
-	other := &models.CVE{ID: 2, CVEID: "CVE-2024-0002", CVSSScore: 7.0}
-	mock.ExpectQuery("SELECT status FROM alert_history").WithArgs(userID, other.ID).WillReturnError(pgx.ErrNoRows)
-	if ok, err := w.notifyIfNewWithCache(ctx, userID, other, sub, "test@example.com", "", nil); ok || err != nil {
-		t.Errorf("notify = (%v, %v), want (false, nil) from flood protection", ok, err)
+	// Hourly digests are not counted against the instant-alert cap.
+	if n, _ := rdb.Get(ctx, floodKey).Int(); n != 50 {
+		t.Errorf("flood counter = %d after a digest alert, want 50", n)
+	}
+
+	// Past the cap an instant alert is claimed and moved into the daily digest
+	// instead of being dropped.
+	instant := models.UserSubscription{UserID: userID, AggregationMode: "instant"}
+	other := &models.CVE{ID: 2, CVEID: "CVE-2024-0002", CVSSScore: 7.0, OSINTData: models.JSONBMap{}}
+	expectClaim(mock, userID, other.ID, 2)
+	expectSent(mock, 2)
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, other, instant, "test@example.com", "", nil); !ok || err != nil {
+		t.Errorf("notify = (%v, %v), want (true, nil): buffered into the daily digest", ok, err)
 	}
 	if n, _ := rdb.Get(ctx, floodKey).Int(); n != 51 {
 		t.Errorf("flood counter = %d, want 51", n)
+	}
+	if n, _ := rdb.LLen(ctx, bufferKey(userID, "daily")).Result(); n != 1 {
+		t.Errorf("daily buffer holds %d alerts, want 1", n)
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {

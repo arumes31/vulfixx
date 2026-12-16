@@ -2,12 +2,15 @@ package web
 
 import (
 	"context"
+	"cve-tracker/internal/auth"
+	"cve-tracker/internal/config"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -77,6 +80,52 @@ func loginIPFailureKey(clientIP string) string {
 func loginAccountFailureKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
 	return "login_failures_acct:" + hex.EncodeToString(sum[:])
+}
+
+// A login device is a browser that already entered the right password for an
+// account. It is only held to the per-IP limit, so an attacker who fails the
+// account-wide limit on purpose cannot lock the real user out.
+const (
+	loginDeviceCookie = "vfx_login_device"
+	loginDeviceTTL    = 90 * 24 * time.Hour
+)
+
+func loginDeviceKey(token string) string {
+	return "login_device:" + token
+}
+
+// isLoginDevice reports whether this browser holds a device token for the account.
+func (a *App) isLoginDevice(r *http.Request, acctKey string) bool {
+	c, err := r.Cookie(loginDeviceCookie)
+	if err != nil || a.Redis == nil || len(c.Value) != 64 {
+		return false
+	}
+	v, err := a.Redis.Get(r.Context(), loginDeviceKey(c.Value)).Result()
+	return err == nil && subtle.ConstantTimeCompare([]byte(v), []byte(acctKey)) == 1
+}
+
+// rememberLoginDevice marks this browser as a login device of the account.
+func (a *App) rememberLoginDevice(w http.ResponseWriter, r *http.Request, acctKey string) {
+	if a.Redis == nil || a.isLoginDevice(r, acctKey) {
+		return
+	}
+	token, err := auth.GenerateToken()
+	if err != nil {
+		return
+	}
+	if err := a.Redis.Set(r.Context(), loginDeviceKey(token), acctKey, loginDeviceTTL).Err(); err != nil {
+		log.Printf("Redis error saving login device: %v", err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginDeviceCookie,
+		Value:    token,
+		Path:     "/login",
+		MaxAge:   int(loginDeviceTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   config.AppConfig.SecureCookie,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func settingsFailureKey(userID int) string {

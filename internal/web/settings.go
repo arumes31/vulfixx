@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"cve-tracker/internal/auth"
+	"cve-tracker/internal/config"
 	"cve-tracker/internal/security"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -28,18 +30,44 @@ func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var email string
+	var email, feedToken string
 	var isTOTPEnabled bool
-	err := a.Pool.QueryRow(r.Context(), "SELECT email, is_totp_enabled FROM users WHERE id = $1", userID).Scan(&email, &isTOTPEnabled)
+	err := a.Pool.QueryRow(r.Context(), "SELECT email, is_totp_enabled, COALESCE(rss_feed_token, '') FROM users WHERE id = $1", userID).Scan(&email, &isTOTPEnabled, &feedToken)
 	if err != nil {
 		http.Error(w, "User not found", http.StatusInternalServerError)
 		return
 	}
 
+	feedURL := ""
+	if feedToken != "" {
+		feedURL = strings.TrimRight(config.AppConfig.BaseURL, "/") + "/feed?token=" + url.QueryEscape(feedToken)
+	}
 	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": isTOTPEnabled,
+		"FeedURL":       feedURL,
 	})
+}
+
+// RegenerateFeedTokenHandler issues a new RSS feed token, which also revokes the old feed URL.
+func (a *App) RegenerateFeedTokenHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := a.GetActiveUserID(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	token, err := auth.GenerateToken()
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if _, err := a.Pool.Exec(r.Context(), "UPDATE users SET rss_feed_token = $1 WHERE id = $2", token, userID); err != nil {
+		log.Printf("Error regenerating feed token: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	a.LogActivity(r.Context(), userID, "settings", "Regenerated RSS feed URL", a.GetClientIP(r), r.UserAgent())
+	http.Redirect(w, r, "/settings", http.StatusFound)
 }
 
 func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
@@ -142,11 +170,8 @@ func (a *App) VerifyTOTPHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	valid, err := totp.ValidateCustom(code, secret, a.Now(), totp.ValidateOpts{
-		Period: 30,
-		Skew:   1,
-		Digits: 6,
-	})
+	// consumeTOTP records the time step, so the setup code cannot be replayed at login.
+	valid, err := a.consumeTOTP(r.Context(), userID, code, secret)
 	if err != nil {
 		log.Printf("Error validating TOTP code: %v", err)
 		http.Redirect(w, r, "/settings?error=Invalid+TOTP+code", http.StatusFound)

@@ -209,7 +209,11 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	rlKeyLogin := loginIPFailureKey(clientIP)
 	acctKeyLogin := loginAccountFailureKey(email)
-	if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}); limited {
+	keys, limits := []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}
+	if a.isLoginDevice(r, acctKeyLogin) {
+		keys, limits = keys[:1], limits[:1]
+	}
+	if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, keys, limits); limited {
 		msg := "Too many attempts"
 		if err != nil {
 			msg = "Login is temporarily unavailable. Please try again later."
@@ -225,6 +229,7 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearFailures(r.Context(), acctKeyLogin)
 	a.refundAttempts(r.Context(), rlKeyLogin)
+	a.rememberLoginDevice(w, r, acctKeyLogin)
 
 	// Block login for users who have not verified their email. Instead of
 	// establishing a session, re-render the login page with a banner that offers
