@@ -3,10 +3,13 @@ package worker
 import (
 	"context"
 	"cve-tracker/internal/models"
+	"cve-tracker/internal/security"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/pashagolub/pgxmock/v5"
 )
 
 func TestNotifier_Security(t *testing.T) {
@@ -115,15 +118,15 @@ func TestNotifier_RequestErrorsDoNotLeakWebhookURL(t *testing.T) {
 func TestDecryptWebhookURL_PlaintextFallback(t *testing.T) {
 	t.Setenv("SESSION_KEY", "0123456789abcdef0123456789abcdef")
 	plain := "https://hooks.slack.com/services/T/B/X"
-	enc, err := models.EncryptWebhook(plain)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("ENCRYPTION_KEY", "test-encryption-key")
+	// Written by the legacy SESSION_KEY scheme (models.EncryptWebhook, now test-only) for this key and URL.
+	enc := "2RCI8whc_BpMaw8fLdBUMKhhUqB0n5LuCUVvX7Kl0l5z-Ubh19l5siOqiPSlg5KZT1jrYW0elR8m65yqjGxol3Fm"
+	sealed := security.SealSecret(plain)
 	// Plaintext fails DecryptWebhook (':' is not base64url), confirming the need for a fallback.
 	if _, err := models.DecryptWebhook(plain); err == nil {
 		t.Fatal("expected DecryptWebhook to reject a plaintext URL")
 	}
-	cases := map[string]string{enc: plain, plain: plain, "": "", "garbage!!": ""}
+	cases := map[string]string{enc: plain, sealed: plain, plain: plain, "": "", "garbage!!": ""}
 	for in, want := range cases {
 		if got := decryptWebhookURL(in); got != want {
 			t.Errorf("decryptWebhookURL(%q) = %q, want %q", in, got, want)
@@ -148,4 +151,34 @@ func TestNotifier_MalformedRedirectDoesNotLeakLocation(t *testing.T) {
 	if !strings.HasPrefix(msg, "redirect blocked or invalid") {
 		t.Errorf("message = %q, want the redirect class", msg)
 	}
+}
+
+func TestResealLegacyWebhooks(t *testing.T) {
+	t.Setenv("SESSION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "test-encryption-key")
+	legacy := "2RCI8whc_BpMaw8fLdBUMKhhUqB0n5LuCUVvX7Kl0l5z-Ubh19l5siOqiPSlg5KZT1jrYW0elR8m65yqjGxol3Fm"
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	mock.ExpectQuery("SELECT id, COALESCE\\(webhook_url").WillReturnRows(pgxmock.NewRows([]string{"id", "w", "s", "t"}).
+		AddRow(1, "", legacy, "").           // legacy Slack URL: re-sealed
+		AddRow(2, "garbage!!", "", ""))      // cannot be opened: left alone
+	mock.ExpectExec("UPDATE user_subscriptions SET").
+		WithArgs("", sealedArg{}, "", 1).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	w := &Worker{Pool: mock}
+	w.resealLegacyWebhooks(context.Background())
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sealedArg matches a value written by security.SealSecret.
+type sealedArg struct{}
+
+func (sealedArg) Match(v interface{}) bool {
+	s, ok := v.(string)
+	return ok && security.IsSealed(s) && security.OpenSecret(s) == "https://hooks.slack.com/services/T/B/X"
 }

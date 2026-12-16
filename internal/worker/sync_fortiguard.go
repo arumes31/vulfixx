@@ -103,12 +103,7 @@ func fortiGuardShouldRetry(resp *http.Response, err error, attempt int) (bool, t
 		return false, 0
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		waitTime := 30 * time.Second // Conservative default for CDN rate limits
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if seconds, errSec := strconv.Atoi(ra); errSec == nil {
-				waitTime = time.Duration(seconds) * time.Second
-			}
-		}
+		waitTime := retryAfter(resp, 30*time.Second) // conservative default for CDN rate limits
 		maxWait := 5 * time.Minute
 		if waitTime > maxWait {
 			waitTime = maxWait

@@ -5,6 +5,7 @@ import (
 	"cve-tracker/internal/security"
 	"cve-tracker/internal/worker"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -225,19 +226,19 @@ func (a *App) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Encrypt webhook URLs at rest; the worker decrypts them on read.
-		encWebhookURL, err := models.EncryptWebhook(jsonData.WebhookURL)
+		encWebhookURL, err := sealWebhook(jsonData.WebhookURL)
 		if err != nil {
 			log.Printf("Error encrypting webhook URL: %v", err)
 			a.SendResponse(w, r, false, "", "", "Internal server error")
 			return
 		}
-		encSlackURL, err := models.EncryptWebhook(jsonData.SlackWebhookURL)
+		encSlackURL, err := sealWebhook(jsonData.SlackWebhookURL)
 		if err != nil {
 			log.Printf("Error encrypting Slack webhook URL: %v", err)
 			a.SendResponse(w, r, false, "", "", "Internal server error")
 			return
 		}
-		encTeamsURL, err := models.EncryptWebhook(jsonData.TeamsWebhookURL)
+		encTeamsURL, err := sealWebhook(jsonData.TeamsWebhookURL)
 		if err != nil {
 			log.Printf("Error encrypting Teams webhook URL: %v", err)
 			a.SendResponse(w, r, false, "", "", "Internal server error")
@@ -430,7 +431,7 @@ func (a *App) UpdateSubscriptionHandler(w http.ResponseWriter, r *http.Request) 
 		if u == nil {
 			continue
 		}
-		if enc[i], err = models.EncryptWebhook(*u); err != nil {
+		if enc[i], err = sealWebhook(*u); err != nil {
 			log.Printf("Error encrypting webhook URL: %v", err)
 			a.SendResponse(w, r, false, "", "", "Internal server error")
 			return
@@ -566,9 +567,10 @@ func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var data struct {
-		UserID  int    `json:"user_id"`
-		CVEID   int    `json:"cve_id"`
-		Keyword string `json:"keyword"`
+		UserID         int    `json:"user_id"`
+		CVEID          int    `json:"cve_id"`
+		Keyword        string `json:"keyword"`
+		SubscriptionID int    `json:"subscription_id"`
 	}
 	if err := json.Unmarshal([]byte(dataBlob), &data); err != nil {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -613,11 +615,16 @@ func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case "mute":
-		if strings.TrimSpace(data.Keyword) == "" {
+		// Delete only the monitor that sent this alert. Links issued before the
+		// subscription id was stored fall back to the keyword, personal monitors only.
+		if data.SubscriptionID > 0 {
+			_, err = a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE id = $1 AND user_id = $2", data.SubscriptionID, data.UserID)
+		} else if strings.TrimSpace(data.Keyword) == "" {
 			http.Error(w, "Invalid keyword for muting", http.StatusBadRequest)
 			return
+		} else {
+			_, err = a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE user_id = $1 AND keyword = $2 AND team_id IS NULL", data.UserID, data.Keyword)
 		}
-		_, err = a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE user_id = $1 AND keyword = $2", data.UserID, data.Keyword)
 		if err != nil {
 			http.Error(w, "Failed to mute keyword", http.StatusInternalServerError)
 			return
@@ -634,4 +641,13 @@ func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Unsupported action", http.StatusBadRequest)
 	}
+}
+
+// sealWebhook encrypts a webhook URL with ENCRYPTION_KEY; the worker opens it on read.
+func sealWebhook(url string) (string, error) {
+	sealed := security.SealSecret(url)
+	if url != "" && sealed == "" {
+		return "", errors.New("webhook URL encryption failed")
+	}
+	return sealed, nil
 }

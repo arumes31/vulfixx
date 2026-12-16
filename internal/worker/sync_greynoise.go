@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -223,13 +222,7 @@ func greynoiseShouldRetry(resp *http.Response, err error, attempt int) (bool, ti
 		return false, 0
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		waitTime := 5 * time.Second
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if seconds, errSec := strconv.Atoi(ra); errSec == nil {
-				waitTime = time.Duration(seconds) * time.Second
-			}
-		}
-		return true, waitTime
+		return true, retryAfter(resp, 5*time.Second)
 	}
 	if resp.StatusCode >= 500 {
 		return true, time.Duration(math.Pow(2, float64(attempt+1))) * time.Second

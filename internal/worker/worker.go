@@ -79,6 +79,7 @@ func (w *Worker) Start(ctx context.Context) {
 	slog.Info("Worker: Starting background tasks...")
 
 	w.initLimiters()
+	w.resealLegacyWebhooks(ctx)
 
 	// Test LLM connectivity on startup if provider is configured
 	go func() {

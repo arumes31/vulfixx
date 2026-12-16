@@ -1,6 +1,9 @@
 package models
 
 import (
+	"crypto/rand"
+	"encoding/base64"
+	"io"
 	"strings"
 	"testing"
 )
@@ -98,4 +101,21 @@ func TestDecryptWebhookErrors(t *testing.T) {
 			t.Error("Expected authentication error due to wrong key")
 		}
 	})
+}
+
+// EncryptWebhook writes the legacy format; only tests still need to produce it.
+func EncryptWebhook(plaintext string) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	gcm, err := getCipher()
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.URLEncoding.EncodeToString(ciphertext), nil
 }
