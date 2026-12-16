@@ -69,7 +69,7 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 	}
 
 	// Store action token in Redis for buttons
-	actionData, err := json.Marshal(map[string]interface{}{"user_id": sub.UserID, "cve_id": cve.ID, "keyword": sub.Keyword})
+	actionData, err := json.Marshal(map[string]interface{}{"user_id": sub.UserID, "cve_id": cve.ID, "keyword": sub.Keyword, "subscription_id": sub.ID})
 	if err != nil {
 		slog.Error("ALERT: Failed to marshal action data", "cve_id", cve.CVEID, "error", err)
 		return alertChannels(sub), err
@@ -480,10 +480,12 @@ func classifyRequestError(err error) string {
 	}
 }
 
-// decryptWebhookURL decrypts a stored webhook URL. Rows written before webhook
-// encryption hold the plaintext URL, which fails to decrypt (it is not base64),
-// so an http(s) value that does not decrypt is used as-is.
+// decryptWebhookURL opens a stored webhook URL: sealed with ENCRYPTION_KEY (current),
+// encrypted with the legacy SESSION_KEY scheme, or plaintext from before encryption.
 func decryptWebhookURL(stored string) string {
+	if security.IsSealed(stored) {
+		return security.OpenSecret(stored)
+	}
 	plain, err := models.DecryptWebhook(stored)
 	if err == nil {
 		return plain
@@ -572,5 +574,73 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 			}
 			return nil
 		},
+	}
+}
+
+// resealLegacyWebhooks re-encrypts webhook URLs still stored with the legacy
+// SESSION_KEY scheme (or in plaintext) with ENCRYPTION_KEY, so rotating
+// SESSION_KEY no longer breaks them. Rows that cannot be opened are left alone.
+func (w *Worker) resealLegacyWebhooks(ctx context.Context) {
+	if os.Getenv("ENCRYPTION_KEY") == "" {
+		return
+	}
+	rows, err := w.Pool.Query(ctx, `SELECT id, COALESCE(webhook_url, ''), COALESCE(slack_webhook_url, ''), COALESCE(teams_webhook_url, '')
+		FROM user_subscriptions
+		WHERE (webhook_url <> '' AND webhook_url NOT LIKE 'enc:v1:%')
+		   OR (slack_webhook_url <> '' AND slack_webhook_url NOT LIKE 'enc:v1:%')
+		   OR (teams_webhook_url <> '' AND teams_webhook_url NOT LIKE 'enc:v1:%')`)
+	if err != nil {
+		slog.Error("Worker: Failed to query legacy webhook URLs", "error", err)
+		return
+	}
+	type row struct {
+		id   int
+		urls [3]string
+	}
+	var todo []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.urls[0], &r.urls[1], &r.urls[2]); err != nil {
+			slog.Error("Worker: Failed to scan legacy webhook row", "error", err)
+			continue
+		}
+		todo = append(todo, r)
+	}
+	rows.Close()
+
+	for _, r := range todo {
+		var sealed [3]string
+		ok := true
+		for i, stored := range r.urls {
+			if stored == "" || security.IsSealed(stored) {
+				sealed[i] = stored
+				continue
+			}
+			plain := decryptWebhookURL(stored)
+			if plain == "" {
+				ok = false // undecryptable: keep the row as it is
+				break
+			}
+			if sealed[i] = security.SealSecret(plain); sealed[i] == "" {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		if _, err := w.Pool.Exec(ctx, `UPDATE user_subscriptions SET
+			webhook_url = CASE WHEN $1 = '' THEN webhook_url ELSE $1 END,
+			slack_webhook_url = CASE WHEN $2 = '' THEN slack_webhook_url ELSE $2 END,
+			teams_webhook_url = CASE WHEN $3 = '' THEN teams_webhook_url ELSE $3 END
+			WHERE id = $4
+			  -- Skip a row a user edited since it was read; the next start re-seals it.
+			  AND COALESCE(webhook_url, '') = $5 AND COALESCE(slack_webhook_url, '') = $6 AND COALESCE(teams_webhook_url, '') = $7`,
+			sealed[0], sealed[1], sealed[2], r.id, r.urls[0], r.urls[1], r.urls[2]); err != nil {
+			slog.Error("Worker: Failed to re-seal webhook URLs", "subscription_id", r.id, "error", err)
+		}
+	}
+	if len(todo) > 0 {
+		slog.Info("Worker: Re-sealed legacy webhook URLs", "count", len(todo))
 	}
 }

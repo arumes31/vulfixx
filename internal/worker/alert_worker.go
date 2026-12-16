@@ -189,6 +189,8 @@ func (w *Worker) evaluateSubscriptions(ctx context.Context, payload *models.CVE)
 		          WHERE $2 ILIKE '%' || REPLACE(REPLACE(REPLACE(TRIM(kw), '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
 		      )
 		  )
+		-- One alert per user and CVE: let instant monitors win over digests, deterministically.
+		ORDER BY (COALESCE(s.aggregation_mode, '') IN ('', 'instant')) DESC, s.id
 	`, cve.CVSSScore, cve.Description)
 	if err != nil {
 		return fmt.Errorf("fetch subscriptions for %s: %w", cve.CVEID, err)

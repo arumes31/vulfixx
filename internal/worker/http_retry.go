@@ -25,22 +25,23 @@ func DefaultShouldRetry(resp *http.Response, err error, attempt int) (bool, time
 		return false, 0
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		waitTime := 5 * time.Second
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if seconds, errSec := strconv.Atoi(ra); errSec == nil {
-				waitTime = time.Duration(seconds) * time.Second
-			}
-		}
-		return true, waitTime
+		return true, retryAfter(resp, 5*time.Second)
 	}
 	return false, 0
 }
 
+// retryAfter returns the wait a 429 response asks for in its Retry-After header
+// (in seconds), or def when the header is missing, unparsable or not positive:
+// "Retry-After: 0" would otherwise retry immediately and burn every attempt.
+func retryAfter(resp *http.Response, def time.Duration) time.Duration {
+	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	return def
+}
+
 // DoWithRetry executes an HTTP request with retry logic based on the provided configuration.
 func DoWithRetry(ctx context.Context, client HTTPClient, config RetryConfig, reqFunc func() (*http.Request, error)) (*http.Response, error) {
-	var lastResp *http.Response
-	var lastErr error
-
 	maxRetries := config.MaxRetries
 	if maxRetries <= 0 {
 		maxRetries = 3
@@ -55,7 +56,8 @@ func DoWithRetry(ctx context.Context, client HTTPClient, config RetryConfig, req
 		resp, err := client.Do(req)
 
 		shouldRetry, waitTime := config.ShouldRetry(resp, err, attempt)
-		if !shouldRetry {
+		// Out of attempts: hand back the last response unread instead of waiting again.
+		if !shouldRetry || attempt == maxRetries-1 {
 			return resp, err
 		}
 
@@ -63,9 +65,6 @@ func DoWithRetry(ctx context.Context, client HTTPClient, config RetryConfig, req
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-
-		lastResp = resp
-		lastErr = err
 
 		if config.MaxWait > 0 && waitTime > config.MaxWait {
 			waitTime = config.MaxWait
@@ -92,5 +91,5 @@ func DoWithRetry(ctx context.Context, client HTTPClient, config RetryConfig, req
 		}
 	}
 
-	return lastResp, lastErr
+	return nil, nil // unreachable: the last attempt always returns inside the loop
 }

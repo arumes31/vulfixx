@@ -72,7 +72,7 @@ func Register(ctx context.Context, email, password string) (string, error) {
 	// could park an unverified account on someone else's address and the real
 	// owner (the only one who receives the mail) could never register.
 	res, err := db.Pool.Exec(ctx, `INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, email_verify_token = EXCLUDED.email_verify_token
+		ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, email_verify_token = EXCLUDED.email_verify_token, created_at = NOW(), last_verification_resend_at = NULL
 		WHERE users.is_email_verified = FALSE`, email, hashedPassword, token, rssToken)
 	if err == nil && res.RowsAffected() == 0 {
 		return "", ErrConflict
@@ -88,7 +88,9 @@ func Register(ctx context.Context, email, password string) (string, error) {
 	return token, nil
 }
 func VerifyEmail(ctx context.Context, token string) error {
-	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1", token)
+	// A link is valid for 7 days from when it was issued (registration or last resend).
+	res, err := db.Pool.Exec(ctx, `UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL
+		WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'`, token)
 	if err != nil {
 		return err
 	}
