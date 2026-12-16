@@ -161,9 +161,12 @@ func TestUI_SettingsPageStructure(t *testing.T) {
 	mock.MatchExpectationsInOrder(false)
 	app := setupTestApp(t, mock)
 
-	mock.ExpectQuery("(?is)SELECT email, is_totp_enabled, COALESCE\\(rss_feed_token, ''\\) FROM users WHERE id =").
+	mock.ExpectQuery("(?is)SELECT email, is_totp_enabled FROM users WHERE id =").
 		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled", "rss_feed_token"}).AddRow("test@example.com", false, "feedtok"))
+		WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).AddRow("test@example.com", false))
+	mock.ExpectQuery("(?is)SELECT COALESCE\\(rss_feed_token, ''\\) FROM users WHERE id =").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"rss_feed_token"}).AddRow("feedtok"))
 
 	expectBaseQueries(mock, 1)
 

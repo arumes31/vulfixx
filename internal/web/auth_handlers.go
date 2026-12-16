@@ -229,7 +229,6 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearFailures(r.Context(), acctKeyLogin)
 	a.refundAttempts(r.Context(), rlKeyLogin)
-	a.rememberLoginDevice(w, r, acctKeyLogin)
 
 	// Block login for users who have not verified their email. Instead of
 	// establishing a session, re-render the login page with a banner that offers
@@ -242,6 +241,10 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+
+	// Only verified owners get a login device: an unverified account can still be
+	// taken over by re-registering, which must not inherit a device.
+	a.rememberLoginDevice(w, r, acctKeyLogin)
 
 	if user.IsTOTPEnabled {
 		session.Values["pre_auth_user_id"] = user.ID

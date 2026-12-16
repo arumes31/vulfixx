@@ -76,6 +76,17 @@ func TestWorker_FloodProtection(t *testing.T) {
 		t.Errorf("daily buffer holds %d alerts, want 1", n)
 	}
 
+	// Critical CVEs are deferred too once the cap is reached.
+	critical := &models.CVE{ID: 4, CVEID: "CVE-2024-0004", CVSSScore: 9.8, OSINTData: models.JSONBMap{}}
+	expectClaim(mock, userID, critical.ID, 4)
+	expectSent(mock, 4)
+	if ok, err := w.notifyIfNewWithCache(ctx, userID, critical, instant, "test@example.com", "", nil); !ok || err != nil {
+		t.Errorf("critical notify = (%v, %v), want (true, nil)", ok, err)
+	}
+	if n, _ := rdb.LLen(ctx, bufferKey(userID, "daily")).Result(); n != 2 {
+		t.Errorf("daily buffer holds %d alerts, want 2: the critical alert must be deferred", n)
+	}
+
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)
 	}

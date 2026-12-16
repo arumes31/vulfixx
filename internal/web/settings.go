@@ -30,23 +30,31 @@ func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var email, feedToken string
+	var email string
 	var isTOTPEnabled bool
-	err := a.Pool.QueryRow(r.Context(), "SELECT email, is_totp_enabled, COALESCE(rss_feed_token, '') FROM users WHERE id = $1", userID).Scan(&email, &isTOTPEnabled, &feedToken)
+	err := a.Pool.QueryRow(r.Context(), "SELECT email, is_totp_enabled FROM users WHERE id = $1", userID).Scan(&email, &isTOTPEnabled)
 	if err != nil {
 		http.Error(w, "User not found", http.StatusInternalServerError)
 		return
 	}
 
-	feedURL := ""
-	if feedToken != "" {
-		feedURL = strings.TrimRight(config.AppConfig.BaseURL, "/") + "/feed?token=" + url.QueryEscape(feedToken)
-	}
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": isTOTPEnabled,
-		"FeedURL":       feedURL,
 	})
+}
+
+// renderSettings renders the settings page and adds the user's RSS feed URL,
+// which every result and error render of the page shows.
+func (a *App) renderSettings(w http.ResponseWriter, r *http.Request, userID int, data map[string]interface{}) {
+	var feedToken string
+	if err := a.Pool.QueryRow(r.Context(), "SELECT COALESCE(rss_feed_token, '') FROM users WHERE id = $1", userID).Scan(&feedToken); err != nil {
+		log.Printf("Error loading feed token: %v", err)
+	}
+	if feedToken != "" {
+		data["FeedURL"] = strings.TrimRight(config.AppConfig.BaseURL, "/") + "/feed?token=" + url.QueryEscape(feedToken)
+	}
+	a.RenderTemplate(w, r, "settings.html", data)
 }
 
 // RegenerateFeedTokenHandler issues a new RSS feed token, which also revokes the old feed URL.
@@ -119,7 +127,7 @@ func (a *App) GenerateTOTPHandler(w http.ResponseWriter, r *http.Request) {
 
 	qrBase64 := base64.StdEncoding.EncodeToString(code.PNG())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": false,
 		"QRBase64":      qrBase64,
@@ -237,7 +245,7 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderError := func(msg string) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":         email,
 			"IsTOTPEnabled": isTOTPEnabled,
 			"PasswordError": msg,
@@ -306,7 +314,7 @@ func (a *App) ChangePasswordHandler(w http.ResponseWriter, r *http.Request) {
 
 	a.LogActivity(r.Context(), userID, "password_changed", "Successfully updated account password", a.GetClientIP(r), r.UserAgent())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":           email,
 		"IsTOTPEnabled":   isTOTPEnabled,
 		"PasswordSuccess": "Password updated successfully.",
@@ -350,7 +358,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderError := func(msg string) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":         email,
 			"IsTOTPEnabled": isTOTPEnabled,
 			"EmailError":    msg,
@@ -407,7 +415,7 @@ func (a *App) ChangeEmailHandler(w http.ResponseWriter, r *http.Request) {
 
 	a.LogActivity(r.Context(), userID, "email_change_requested", "Email change requested", a.GetClientIP(r), r.UserAgent())
 
-	a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+	a.renderSettings(w, r, userID, map[string]interface{}{
 		"Email":         email,
 		"IsTOTPEnabled": isTOTPEnabled,
 		"EmailSuccess":  "Email change requested. Please confirm on BOTH your old and new email addresses.",
@@ -434,7 +442,7 @@ func (a *App) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !a.verifyAccountPassword(r.Context(), userID, email, password) {
-		a.RenderTemplate(w, r, "settings.html", map[string]interface{}{
+		a.renderSettings(w, r, userID, map[string]interface{}{
 			"Email":       email,
 			"DeleteError": "Invalid password",
 		})

@@ -503,11 +503,12 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		return false, nil
 	}
 
-	// Alert flood protection: at most 50 instant alerts per user and hour. Past
-	// that, alerts go into the user's daily digest instead of being dropped.
-	// Digest subscriptions are already batched, so they are not counted.
+	// Alert flood protection: at most 50 immediate alerts (instant subscriptions
+	// and critical CVEs) per user and hour. Past that, alerts go into the user's
+	// daily digest instead of being dropped. Buffered digest entries are not counted.
 	floodKey := fmt.Sprintf("flood_protection:%d", userID)
-	counted := sub.AggregationMode == "" || sub.AggregationMode == "instant"
+	counted := sendsImmediately(sub, cve)
+	deferred := false
 	if counted {
 		count, _ := w.Redis.Incr(ctx, floodKey).Result()
 		// The second condition heals a counter whose Expire was lost (Redis error or
@@ -520,6 +521,7 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 				slog.Warn("Flood Protection: moving further alerts into the daily digest", "user_id", userID)
 			}
 			sub.AggregationMode = "daily"
+			deferred = true
 		}
 	}
 	uncount := func() {
@@ -555,7 +557,7 @@ func (w *Worker) notifyIfNewWithCache(ctx context.Context, userID int, cve *mode
 		cve.OSINTData = w.fetchOSINTLinks(ctx, cve.CVEID)
 	}
 
-	if !w.bufferAlert(ctx, userID, cve, sub, email, assetName) {
+	if !w.routeAlert(ctx, userID, cve, sub, email, assetName, deferred) {
 		uncount()
 		if _, delErr := w.Pool.Exec(ctx, "DELETE FROM alert_history WHERE id = $1", claimID); delErr != nil {
 			return false, fmt.Errorf("alert delivery failed for user %d, %s and its claim could not be released: %w", userID, cve.CVEID, delErr)
