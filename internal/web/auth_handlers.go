@@ -209,7 +209,11 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	rlKeyLogin := loginIPFailureKey(clientIP)
 	acctKeyLogin := loginAccountFailureKey(email)
-	if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}); limited {
+	keys, limits := []string{rlKeyLogin, acctKeyLogin}, []int{loginIPMaxFailures, loginAccountMaxFailures}
+	if a.isLoginDevice(r, email) {
+		keys, limits = keys[:1], limits[:1]
+	}
+	if limited, err := a.reserveAttempts(r.Context(), loginFailureWindow, keys, limits); limited {
 		msg := "Too many attempts"
 		if err != nil {
 			msg = "Login is temporarily unavailable. Please try again later."
@@ -237,6 +241,10 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+
+	// Only verified owners get a login device: an unverified account can still be
+	// taken over by re-registering, which must not inherit a device.
+	a.rememberLoginDevice(w, r, user.ID)
 
 	if user.IsTOTPEnabled {
 		session.Values["pre_auth_user_id"] = user.ID

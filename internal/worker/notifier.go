@@ -101,7 +101,8 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 		switch channel {
 		case "email":
 			run(channel, func() (bool, string) {
-				return w.sendEmailAlert(email, cve, sev, color, actionToken, baseURL), ""
+				// Asset alerts have no subscription to mute.
+				return w.sendEmailAlert(email, cve, sev, color, actionToken, baseURL, sub.ID > 0 || sub.Keyword != ""), ""
 			})
 		case "webhook":
 			run(channel, func() (bool, string) { return w.sendGenericWebhook(ctx, sub.WebhookURL, cve, assetName, email) })
@@ -299,7 +300,7 @@ func (w *Worker) postJSON(ctx context.Context, webhookURL string, payload interf
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
 }
 
-func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token, baseURL string) bool {
+func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token, baseURL string, canMute bool) bool {
 	advisories := classifyVendorAdvisories(cve.References)
 	validAdvisories := slices.DeleteFunc(slices.Clone(advisories), func(adv string) bool {
 		u, err := url.Parse(adv)
@@ -340,13 +341,15 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 		<div style="margin-top: 30px;">
 			<table width="100%" border="0" cellspacing="0" cellpadding="0">
 				<tr>
-					<td width="48%">
+					<td width="{{if .CanMute}}48%{{else}}100%{{end}}">
 						<a href="{{.BaseURL}}/alert-action?action=acknowledge&token={{.Token}}" class="btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">ACKNOWLEDGE</a>
 					</td>
+					{{if .CanMute}}
 					<td width="4%"></td>
 					<td width="48%">
 						<a href="{{.BaseURL}}/alert-action?action=mute&token={{.Token}}" class="secondary-btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">MUTE KEYWORD</a>
 					</td>
+					{{end}}
 				</tr>
 			</table>
 		</div>
@@ -366,6 +369,7 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 		Description string
 		BaseURL     string
 		Token       string
+		CanMute     bool
 	}{
 		CISAKEV:     cve.CISAKEV,
 		Advisories:  validAdvisories,
@@ -376,6 +380,7 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 		Description: cve.Description,
 		BaseURL:     baseURL,
 		Token:       escapedToken,
+		CanMute:     canMute,
 	}
 
 	body, err := RenderEmailTemplate("Security Alert: "+cve.CVEID, contentTmpl, data)
