@@ -1,0 +1,53 @@
+{
+  "unit": "internal/security/",
+  "files": 9,
+  "fingerprint": "ef2af5043791f8f6",
+  "file_sha256": {
+    "go.mod": "029488227a9f7efe47a816842d3f8eaf776233def32046224ac9a259338a98bf",
+    "go.sum": "da581badf971c88c9e912046f001766ebce1b1a78d79a03aab9c995f6175fffa",
+    "internal/security/crypt.go": "dcf83493b608308377b2d97bbcbd002b1ad20fdb0d18956edddf688d05659630",
+    "internal/security/crypt_seal_test.go": "ec48e84fc570772b919150874789aef751736589210dd52bccfb675657798582",
+    "internal/security/crypt_test.go": "b24dd28f342fbde80a3f536b8b7d01c98332c096229cad7e16e3ed50ac0e7bb6",
+    "internal/security/redact.go": "970c2d9eb12f5cce1295da286955481a4f64bd83639f82144129321e2a17155f",
+    "internal/security/redact_test.go": "2edb435f1731fafe091592108e2454481cbe2d9bb2f9b4cb31423141f73e4435",
+    "internal/security/ssrf.go": "17c0cf7b89aa67df923a7fcb85d32828dd98b8330dfa56d170184663b8d4b276",
+    "internal/security/ssrf_test.go": "5149e6ce06cd52dc467a156fe8387b854bc6475beb89fcecd88758e64406dda8"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null,
+    "localtime": "Etc/UTC"
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 1067,
+  "cases_hash": "7db93a89f71bc3d5",
+  "generated": 1067,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "runtime": {
+    "program": "go",
+    "version": "go version go1.27.5 linux/amd64"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      ".",
+      "--inputs",
+      "inputs.jsonl"
+    ],
+    "cwd": "."
+  }
+}

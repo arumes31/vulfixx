@@ -1,0 +1,100 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "internal/security/",
+  "language": "go",
+  "kind": "ffi",
+  "crate_name": "security-rs",
+  "exports": [
+    {
+      "name": "Decrypt",
+      "file": "internal/security/crypt.go",
+      "line": 63,
+      "params": [
+        {
+          "name": "cipherTextStr",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string, error)",
+      "prototype": "func Decrypt(cipherTextStr string) (string, error)"
+    },
+    {
+      "name": "IsSealed",
+      "file": "internal/security/crypt.go",
+      "line": 106,
+      "params": [
+        {
+          "name": "stored",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(bool)",
+      "prototype": "func IsSealed(stored string) bool"
+    },
+    {
+      "name": "MaskEmail",
+      "file": "internal/security/redact.go",
+      "line": 6,
+      "params": [
+        {
+          "name": "email",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "(string)",
+      "prototype": "func MaskEmail(email string) string"
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "Encrypt",
+      "file": "internal/security/crypt.go",
+      "line": 34,
+      "reason": "random nonce makes every output unique; the Rust encrypt is verified by round-trip tests and by Decrypt replaying real Go ciphertexts"
+    },
+    {
+      "name": "SealSecret",
+      "file": "internal/security/crypt.go",
+      "line": 111,
+      "reason": "reads the environment (`os.Getenv`): the recording would hold this machine's value"
+    },
+    {
+      "name": "OpenSecret",
+      "file": "internal/security/crypt.go",
+      "line": 125,
+      "reason": "prints (`slog.Error`): the recording only compares return values, not output"
+    },
+    {
+      "name": "IsIPSafe",
+      "file": "internal/security/ssrf.go",
+      "line": 36,
+      "reason": "uses `net.IP` from another package"
+    }
+  ]
+}

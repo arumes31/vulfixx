@@ -1,0 +1,1 @@
+{"fn":"MaskEmail","args":["日本@x.jp"],"actual":{"ok":"�****@x.jp"},"reason":"Go cuts the first two bytes of a multi-byte character and logs invalid UTF-8; Rust strings are UTF-8, so the port emits U+FFFD instead. Log-only output."}
