@@ -154,7 +154,7 @@ func TestNotifier_MalformedRedirectDoesNotLeakLocation(t *testing.T) {
 }
 
 func TestResealLegacyWebhooks(t *testing.T) {
-	t.Setenv("SESSION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("SESSION_KEY", "0123456789abcdef0123456789abcdef") // gitleaks:allow test fixture key
 	t.Setenv("ENCRYPTION_KEY", "test-encryption-key")
 	legacy := "2RCI8whc_BpMaw8fLdBUMKhhUqB0n5LuCUVvX7Kl0l5z-Ubh19l5siOqiPSlg5KZT1jrYW0elR8m65yqjGxol3Fm"
 	mock, err := pgxmock.NewPool()
