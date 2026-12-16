@@ -633,8 +633,10 @@ func (w *Worker) resealLegacyWebhooks(ctx context.Context) {
 			webhook_url = CASE WHEN $1 = '' THEN webhook_url ELSE $1 END,
 			slack_webhook_url = CASE WHEN $2 = '' THEN slack_webhook_url ELSE $2 END,
 			teams_webhook_url = CASE WHEN $3 = '' THEN teams_webhook_url ELSE $3 END
-			WHERE id = $4`,
-			sealed[0], sealed[1], sealed[2], r.id); err != nil {
+			WHERE id = $4
+			  -- Skip a row a user edited since it was read; the next start re-seals it.
+			  AND COALESCE(webhook_url, '') = $5 AND COALESCE(slack_webhook_url, '') = $6 AND COALESCE(teams_webhook_url, '') = $7`,
+			sealed[0], sealed[1], sealed[2], r.id, r.urls[0], r.urls[1], r.urls[2]); err != nil {
 			slog.Error("Worker: Failed to re-seal webhook URLs", "subscription_id", r.id, "error", err)
 		}
 	}

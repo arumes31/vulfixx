@@ -169,6 +169,10 @@ func (w *Worker) syncOSV(ctx context.Context) {
 		}
 		if err != nil {
 			slog.Error("Worker: [ERROR] Failed to save OSV result", "cve_id", item.cve.CVEID, "error", err)
+			// Still stamp it, so a row that cannot be saved leaves the head of the queue.
+			if _, err := w.Pool.Exec(ctx, osvStampSQL(true), item.cve.ID); err != nil {
+				slog.Error("Worker: [ERROR] Failed to stamp OSV failure", "cve_id", item.cve.CVEID, "error", err)
+			}
 			continue
 		}
 		count++

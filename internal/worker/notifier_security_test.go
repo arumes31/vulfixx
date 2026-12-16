@@ -166,7 +166,7 @@ func TestResealLegacyWebhooks(t *testing.T) {
 		AddRow(1, "", legacy, "").           // legacy Slack URL: re-sealed
 		AddRow(2, "garbage!!", "", ""))      // cannot be opened: left alone
 	mock.ExpectExec("UPDATE user_subscriptions SET").
-		WithArgs("", sealedArg{}, "", 1).
+		WithArgs("", sealedArg{}, "", 1, "", legacy, "").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	w := &Worker{Pool: mock}
 	w.resealLegacyWebhooks(context.Background())
