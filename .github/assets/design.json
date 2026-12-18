@@ -1,0 +1,20 @@
+[
+  "Vulfixx",
+  "Track vulnerabilities and route relevant alerts",
+  "#7D4268",
+  "#365A9D",
+  "M39 7l24 9v16c0 12-10 22-24 29-14-7-24-17-24-29V16z M29 36l7 7 15-18",
+  [
+    "Sync advisories",
+    "Match your assets",
+    "Route matching alerts"
+  ],
+  [
+    "CVE sources",
+    "Asset matching",
+    "Alert filters",
+    "Email digests",
+    "Webhooks and RSS",
+    "Analyst workspace"
+  ]
+]
