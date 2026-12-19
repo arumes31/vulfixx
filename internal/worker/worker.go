@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Worker struct {
 	HTTP                   HTTPClient
 	AdminEmail             string
 	WebhookSecret          string
+	webhookTransport       http.RoundTripper // injected only by worker tests
 	alertTimestamps        map[string]time.Time
 	alertMu                sync.Mutex
 	HNLimiter              *rate.Limiter
