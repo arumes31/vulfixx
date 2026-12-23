@@ -118,6 +118,10 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	})
 
 	// Static files
+	r.Get("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeFile(w, r, "./static/favicon.png")
+	})
 	r.Handle("/static/*", http.StripPrefix("/static/", staticFileHandler(http.Dir("./static/"))))
 
 	csrfKey := cfg.CSRFKey
