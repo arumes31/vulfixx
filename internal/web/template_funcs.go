@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"cve-tracker/internal/models"
@@ -116,8 +119,26 @@ func exploitationSummary(cisaKEV, cisaRansomware, exploitAvailable bool, greynoi
 	return "⚠️ " + strings.Join(indicators, " · ")
 }
 
+var assetVersions sync.Map
+
+// assetURL returns /static/<name>?v=<content hash>, so a deploy that changes a file changes its URL
+// and the year-long immutable cache never serves a stale copy.
+func assetURL(name string) string {
+	if v, ok := assetVersions.Load(name); ok {
+		return v.(string)
+	}
+	u := "/static/" + name
+	if b, err := os.ReadFile(filepath.Join("static", filepath.FromSlash(name))); err == nil {
+		sum := sha256.Sum256(b)
+		u += "?v=" + hex.EncodeToString(sum[:])[:12]
+	}
+	assetVersions.Store(name, u)
+	return u
+}
+
 func (a *App) GetTemplateFuncs() template.FuncMap {
 	return template.FuncMap{
+		"asset": assetURL,
 		"map": func(values ...interface{}) map[string]interface{} {
 			if len(values)%2 != 0 {
 				return nil

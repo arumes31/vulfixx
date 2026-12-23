@@ -6,10 +6,10 @@
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
     <title>{{if .MetaTitle}}{{.MetaTitle}}{{else}}Vulfixx - Advanced CVE Tracker{{end}}</title>
     {{if .MetaDescription}}<meta name="description" content="{{.MetaDescription}}">{{end}}
-    <link rel="stylesheet" href="/static/css/main.css">
-    <link rel="stylesheet" href="/static/fonts/fonts.css">
-    <script nonce="{{.Nonce}}" src="/static/js/chart.min.js"></script>
-    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="{{asset "css/main.css"}}">
+    <link rel="stylesheet" href="{{asset "fonts/fonts.css"}}">
+    <script nonce="{{.Nonce}}" src="{{asset "js/chart.min.js"}}"></script>
+    <link rel="icon" type="image/png" href="{{asset "favicon.png"}}">
     {{if .Canonical}}<link rel="canonical" href="{{GetBaseURL}}{{.Canonical}}">{{end}}
     <style>
         body { font-family: 'Inter', sans-serif; background-color: #0a0e14; color: #dfe2eb; }
@@ -109,7 +109,7 @@
 <header class="fixed top-0 left-0 right-0 h-20 bg-surface-container-lowest/80 backdrop-blur-xl border-b border-white/5 z-100">
     <div class="max-w-7xl mx-auto h-full px-6 flex items-center justify-between">
         <a href="/" class="flex items-center gap-3 group">
-            <img src="/static/img/logo.png" alt="Vulfixx Logo" class="h-8 w-auto brand-glow">
+            <img src="{{asset "img/logo.png"}}" alt="Vulfixx Logo" class="h-8 w-auto brand-glow">
             <span class="text-lg font-black text-white font-['Space_Grotesk'] tracking-widest uppercase brand-glow">Vulfixx</span>
         </a>
         <nav class="flex items-center gap-6">
@@ -126,7 +126,7 @@
 <aside class="hidden md:flex fixed left-0 top-0 h-full w-64 bg-[#10141a] flex-col pt-8 z-50">
     <div class="px-6 mb-12">
         <div class="flex items-center gap-3">
-            <img src="/static/img/logo.png" alt="Vulfixx Logo" class="h-8 w-auto">
+            <img src="{{asset "img/logo.png"}}" alt="Vulfixx Logo" class="h-8 w-auto">
             <span class="text-lg font-black text-on-surface font-['Space_Grotesk'] tracking-widest uppercase">CVE Tracker</span>
         </div>
     </div>
