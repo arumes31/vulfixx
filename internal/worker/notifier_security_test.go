@@ -6,91 +6,36 @@ import (
 	"cve-tracker/internal/security"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/pashagolub/pgxmock/v6"
 )
 
 func TestNotifier_Security(t *testing.T) {
-	t.Setenv("TEST_MODE", "1") // Allow localhost for initial request
-	t.Setenv("WEBHOOK_SECRET", "test_secret")
-
-	var leakedSignature string
-	var leakedHost string
-	targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		leakedSignature = r.Header.Get("X-Vulfixx-Signature")
-		leakedHost = r.Host
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer targetServer.Close()
-
-	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, targetServer.URL, http.StatusFound)
-	}))
-	defer redirectServer.Close()
-
-	w := &Worker{WebhookSecret: "test_secret"}
-	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
-
-	t.Run("DoesNotLeakSignatureOnRedirect", func(t *testing.T) {
-		success, _ := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
-		if !success {
-			t.Fatalf("Request failed")
-		}
-		if leakedSignature != "" {
-			t.Errorf("X-Vulfixx-Signature leaked to different host: %s", leakedSignature)
-		}
-	})
-
-	t.Run("DoesNotLeakHostHeaderOnRedirect", func(t *testing.T) {
-		success, _ := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
-		if !success {
-			t.Fatalf("Request failed")
-		}
-		if leakedHost != targetServer.Listener.Addr().String() {
-			t.Errorf("Host header leaked or incorrect: got %s, want %s", leakedHost, targetServer.Listener.Addr().String())
-		}
-	})
-
-	t.Run("BlocksRedirectToPrivateIP", func(t *testing.T) {
-		var targetReached bool
-		tsInner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			targetReached = true
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer tsInner.Close()
-
-		rsInner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			t.Setenv("TEST_MODE", "0") // Block next hop
-			http.Redirect(w, r, tsInner.URL, http.StatusFound)
-		}))
-		defer rsInner.Close()
-
-		success, err := w.sendGenericWebhook(context.Background(), rsInner.URL, cve, "Asset", "test@example.com")
-		if success {
-			t.Errorf("Expected failure on second hop redirect to private IP, but succeeded")
-		} else {
-			t.Logf("Correctly blocked during redirect: %s", err)
-		}
-		if targetReached {
-			t.Errorf("Target server should not have been reached")
-		}
-	})
-
-	t.Run("BlocksInvalidRedirectSchemes", func(t *testing.T) {
-		rsInner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "ftp://example.com", http.StatusFound)
-		}))
-		defer rsInner.Close()
-
-		success, err := w.sendGenericWebhook(context.Background(), rsInner.URL, cve, "Asset", "test@example.com")
-		if success {
-			t.Errorf("Expected failure on invalid scheme redirect, but succeeded")
-		} else {
-			t.Logf("Correctly blocked invalid scheme: %s", err)
-		}
-	})
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var primary, redirected atomic.Int32
+			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/destination" {
+					redirected.Add(1)
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				primary.Add(1)
+				http.Redirect(w, r, "/destination", status)
+			}))
+			defer ts.Close()
+			w := &Worker{webhookTransport: ts.Client().Transport, WebhookSecret: "test_secret"}
+			cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
+			success, msg := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset", "test@example.com")
+			if success || !strings.HasPrefix(msg, "redirect blocked") || primary.Load() != 1 || redirected.Load() != 0 {
+				t.Fatalf("redirect delivery = success %v, message %q, first %d, redirected %d", success, msg, primary.Load(), redirected.Load())
+			}
+		})
+	}
 }
 
 func TestNotifier_RequestErrorsDoNotLeakWebhookURL(t *testing.T) {
@@ -138,13 +83,13 @@ func TestDecryptWebhookURL_PlaintextFallback(t *testing.T) {
 // must keep only the class and host.
 func TestNotifier_MalformedRedirectDoesNotLeakLocation(t *testing.T) {
 	t.Setenv("TEST_MODE", "1")
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "https://hooks.example.com/%zz/SUPERSECRET")
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer ts.Close()
 
-	_, msg := (&Worker{}).postJSON(context.Background(), ts.URL+"/hook", map[string]string{"text": "x"})
+	_, msg := (&Worker{webhookTransport: ts.Client().Transport}).postJSON(context.Background(), ts.URL+"/hook", map[string]string{"text": "x"})
 	if strings.Contains(msg, "SUPERSECRET") || strings.Contains(msg, "%zz") {
 		t.Errorf("error message leaks the Location header: %q", msg)
 	}
@@ -163,8 +108,8 @@ func TestResealLegacyWebhooks(t *testing.T) {
 	}
 	defer mock.Close()
 	mock.ExpectQuery("SELECT id, COALESCE\\(webhook_url").WillReturnRows(pgxmock.NewRows([]string{"id", "w", "s", "t"}).
-		AddRow(1, "", legacy, "").           // legacy Slack URL: re-sealed
-		AddRow(2, "garbage!!", "", ""))      // cannot be opened: left alone
+		AddRow(1, "", legacy, "").      // legacy Slack URL: re-sealed
+		AddRow(2, "garbage!!", "", "")) // cannot be opened: left alone
 	mock.ExpectExec("UPDATE user_subscriptions SET").
 		WithArgs("", sealedArg{}, "", 1, "", legacy, "").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))

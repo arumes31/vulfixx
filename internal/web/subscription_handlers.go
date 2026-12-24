@@ -4,6 +4,7 @@ import (
 	"cve-tracker/internal/models"
 	"cve-tracker/internal/security"
 	"cve-tracker/internal/worker"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,12 +12,12 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	csrf "filippo.io/csrf/gorilla"
+	"github.com/redis/go-redis/v9"
 )
 
 // escapeLikePattern escapes backslash, percent, and underscore so the value can
@@ -40,14 +41,14 @@ const subscriptionKeywordMatch = `(us.keyword = '' OR EXISTS (
 var lookupWebhookIP = net.LookupIP
 
 // validateWebhookURL is shared by the create and update paths for generic,
-// Slack and Teams webhook URLs. It requires an absolute http(s) URL whose host
+// Slack and Teams webhook URLs. It requires an absolute HTTPS URL whose host
 // resolves only to public addresses, and returns the normalized URL or a
 // user-facing error message. Delivery re-checks the IP at dial time; this is
 // the early, defense-in-depth check.
 func validateWebhookURL(raw string) (string, string) {
-	parsed, err := url.ParseRequestURI(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return "", "A valid HTTP/HTTPS webhook URL is required"
+	parsed, err := security.ParseWebhookURL(raw)
+	if err != nil {
+		return "", err.Error()
 	}
 
 	// SSRF protection: block internal/loopback IPs
@@ -545,35 +546,59 @@ func (a *App) RSSFeedHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	}
 	token := r.URL.Query().Get("token")
-	if token == "" && r.Method == "POST" {
+	if token == "" && r.Method == http.MethodPost {
 		token = r.FormValue("token")
 	}
-
 	action := r.URL.Query().Get("action")
-	if action == "" && r.Method == "POST" {
+	if action == "" && r.Method == http.MethodPost {
 		action = r.FormValue("action")
 	}
-
-	if token == "" || (action != "acknowledge" && action != "mute") {
+	if len(token) != 64 || (action != models.AlertAcknowledge && action != models.AlertMute) {
+		http.Error(w, "Invalid action request", http.StatusBadRequest)
+		return
+	}
+	if _, err := hex.DecodeString(token); err != nil {
 		http.Error(w, "Invalid action request", http.StatusBadRequest)
 		return
 	}
 
-	dataBlob, err := a.Redis.Get(r.Context(), "alert_action:"+token).Result()
-	if err != nil {
+	ctx := r.Context()
+	read := a.Redis.Get
+	if r.Method == http.MethodPost {
+		// Consume exactly once before the write. A database failure sends the
+		// recipient to the dashboard rather than making a used capability valid again.
+		read = a.Redis.GetDel
+	}
+	dataBlob, err := read(ctx, models.AlertActionKey(action, token)).Result()
+	if errors.Is(err, redis.Nil) && action == models.AlertAcknowledge {
+		// Already-issued legacy links had no action scope. Preserve the
+		// non-destructive operation only, for the remaining lifetime of those keys.
+		dataBlob, err = read(ctx, "alert_action:"+token).Result()
+	}
+	if errors.Is(err, redis.Nil) {
 		http.Error(w, "This action link has expired or is invalid.", http.StatusGone)
 		return
 	}
-
-	var data struct {
-		UserID         int    `json:"user_id"`
-		CVEID          int    `json:"cve_id"`
-		Keyword        string `json:"keyword"`
-		SubscriptionID int    `json:"subscription_id"`
+	if err != nil {
+		http.Error(w, "Action temporarily unavailable", http.StatusServiceUnavailable)
+		return
 	}
-	if err := json.Unmarshal([]byte(dataBlob), &data); err != nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+
+	var data models.AlertAction
+	if err := json.Unmarshal([]byte(dataBlob), &data); err != nil || data.UserID <= 0 ||
+		(action == models.AlertAcknowledge && data.CVEID <= 0) ||
+		(action == models.AlertMute && data.SubscriptionID <= 0) {
+		http.Error(w, "This action link has expired or is invalid.", http.StatusGone)
 		return
 	}
 
@@ -587,26 +612,16 @@ func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Method != "POST" {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-
 	switch action {
-	case "acknowledge":
+	case models.AlertAcknowledge:
 		_, err = a.Pool.Exec(ctx, `
 			INSERT INTO user_cve_status (user_id, cve_id, status)
 			VALUES ($1, $2, 'in_progress')
 			ON CONFLICT (user_id, cve_id) WHERE team_id IS NULL DO UPDATE SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP
 		`, data.UserID, data.CVEID)
 		if err != nil {
-			http.Error(w, "Failed to acknowledge alert", http.StatusInternalServerError)
+			http.Error(w, "Failed to acknowledge alert; use the dashboard to retry.", http.StatusInternalServerError)
 			return
-		}
-		if err := a.Redis.Del(ctx, "alert_action:"+token).Err(); err != nil {
-			log.Printf("Error deleting alert action from redis: %v", err)
 		}
 		a.LogActivity(ctx, data.UserID, "remediation", fmt.Sprintf("Acknowledged CVE ID %d via email", data.CVEID), a.GetClientIP(r), r.UserAgent())
 		a.RenderTemplate(w, r, "message.html", map[string]interface{}{
@@ -614,24 +629,17 @@ func (a *App) HandleAlertAction(w http.ResponseWriter, r *http.Request) {
 			"Message": "Vulnerability has been marked as 'In Progress'. View it in your dashboard for further analysis.",
 		})
 
-	case "mute":
-		// Delete only the monitor that sent this alert. Links issued before the
-		// subscription id was stored fall back to the keyword, personal monitors only.
-		if data.SubscriptionID > 0 {
-			_, err = a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE id = $1 AND user_id = $2", data.SubscriptionID, data.UserID)
-		} else if strings.TrimSpace(data.Keyword) == "" {
-			http.Error(w, "Invalid keyword for muting", http.StatusBadRequest)
-			return
-		} else {
-			_, err = a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE user_id = $1 AND keyword = $2 AND team_id IS NULL", data.UserID, data.Keyword)
-		}
+	case models.AlertMute:
+		tag, err := a.Pool.Exec(ctx, "DELETE FROM user_subscriptions WHERE id = $1 AND user_id = $2", data.SubscriptionID, data.UserID)
 		if err != nil {
-			http.Error(w, "Failed to mute keyword", http.StatusInternalServerError)
+			http.Error(w, "Failed to mute keyword; use the dashboard to retry.", http.StatusInternalServerError)
 			return
 		}
-		if err := a.Redis.Del(ctx, "alert_action:"+token).Err(); err != nil {
-			log.Printf("Error deleting alert action from redis: %v", err)
+		if tag.RowsAffected() == 0 {
+			http.Error(w, "This monitor no longer exists.", http.StatusGone)
+			return
 		}
+
 		a.LogActivity(ctx, data.UserID, "alert_action", fmt.Sprintf("Muted keyword '%s' via email", data.Keyword), a.GetClientIP(r), r.UserAgent())
 		a.RenderTemplate(w, r, "message.html", map[string]interface{}{
 			"Title":   "Keyword Muted",

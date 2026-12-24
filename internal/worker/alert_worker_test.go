@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -208,27 +207,18 @@ func TestWorkerAlert_SendAlert(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(tt.statusCode)
 				}))
 				defer ts.Close()
 				t.Setenv("TEST_MODE", "1")
 
-				httpClient := &MockHTTPClient{
-					DoFunc: func(req *http.Request) (*http.Response, error) {
-						return &http.Response{
-							StatusCode: tt.statusCode,
-							Body:       io.NopCloser(strings.NewReader("")),
-						}, nil
-					},
-				}
-
 				w := &Worker{
-					WebhookSecret: "test_signing_key_123",
-					Pool:          mock,
-					Redis:         db.RedisClient,
-					Mailer:        &EmailSenderMock{},
-					HTTP:          httpClient,
+					WebhookSecret:    "test_signing_key_123",
+					Pool:             mock,
+					Redis:            db.RedisClient,
+					Mailer:           &EmailSenderMock{},
+					webhookTransport: ts.Client().Transport,
 				}
 
 				sub := models.UserSubscription{
@@ -334,7 +324,7 @@ func TestWorkerAlert_ProcessUserBuffer(t *testing.T) {
 
 		w2 := &Worker{Redis: rdb2}
 		cve := &models.CVE{CVSSScore: 7.0}
-		sub := models.UserSubscription{}
+		sub := models.UserSubscription{AggregationMode: "hourly"}
 
 		success := w2.bufferAlert(context.Background(), 1, cve, sub, "user@example.com", "Asset")
 		if success {
