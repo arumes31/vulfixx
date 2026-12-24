@@ -21,3 +21,17 @@ ad00aa0474fb8b5380d60f9280b834d811c3f49e:internal/web/web_error_test.go:generic-
 65ebda31ec055d20e8f07d0a2ccd231a7ae621e6:internal/web/web_test.go:generic-api-key:26
 # Legacy-webhook test fixture key (not a secret), commit before the inline allow marker.
 c2de805416ac51f42888e120b19db8c28a851473:internal/worker/notifier_security_test.go:generic-api-key:157
+
+# Exact remapped fingerprints of existing reviewed historical fixtures after the Vulfixx history cleanup.
+70ff0d443c15135fb8b0f09a19e33053ea699021:cmd/cve-tracker/main_test.go:generic-api-key:23
+1bf4fec748520b976d012d0b75c9025b2abbe734:cmd/cve-tracker/main_test.go:generic-api-key:23
+f934d6cee473a047c3229c2e91c43b7326ca94c0:internal/config/config.go:generic-api-key:39
+2d6a0a989d6d709b32e2cd1063feb2ceb7d893aa:.env.example:generic-api-key:13
+bf7983ce1aa74852a3393e695842ba535855ad2c:cmd/cve-tracker/main_test.go:generic-api-key:15
+bf7983ce1aa74852a3393e695842ba535855ad2c:internal/web/web_error_test.go:generic-api-key:14
+bf7983ce1aa74852a3393e695842ba535855ad2c:internal/web/web_test.go:generic-api-key:30
+871c03d49ecb5f3c71649cf97844ac78517aa2d8:internal/web/web_error_test.go:generic-api-key:14
+53528c4155fbea70a3b802eecd9b27ca05d28d89:internal/web/web_test.go:generic-api-key:26
+
+# Historical Go test: deterministic session-key fixture set only via t.Setenv.
+4dab8fb449b17e08800f81740b16ed6eb50027e8:internal/worker/notifier_security_test.go:generic-api-key:116
