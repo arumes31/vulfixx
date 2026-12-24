@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -144,12 +144,12 @@ func TestWorker_DeliveryLogging(t *testing.T) {
 
 func TestWorker_SlackTeamsDelivery(t *testing.T) {
 	t.Setenv("TEST_MODE", "1")
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
 
-	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
+	w := &Worker{webhookTransport: ts.Client().Transport, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
 	success, err := w.sendSlackAlert(context.Background(), ts.URL, cve, "Asset1", "#ff0000", "token", "http://localhost")
@@ -170,7 +170,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	var receivedSignature, receivedTimestamp string
 	var receivedPayload []byte
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedSignature = r.Header.Get("X-Vulfixx-Signature")
 		receivedTimestamp = r.Header.Get("X-Vulfixx-Timestamp")
 
@@ -184,7 +184,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	w := &Worker{HTTP: http.DefaultClient, WebhookSecret: "test_signing_key_123"}
+	w := &Worker{webhookTransport: ts.Client().Transport, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
 	success, errStr := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset1", "test@example.com")

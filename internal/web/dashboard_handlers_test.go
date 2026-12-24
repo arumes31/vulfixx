@@ -4,7 +4,7 @@ import (
 	"context"
 	"cve-tracker/internal/db"
 	"fmt"
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 	"html/template"
 	"net/http"
 	"net/http/httptest"

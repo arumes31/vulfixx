@@ -17,7 +17,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -261,7 +261,7 @@ func TestProcessUserBuffer_HonoursChannelsAndRequeuesOnFailure(t *testing.T) {
 	key, inflight := bufferKey(1, "hourly"), p.inflightKey()
 
 	var slackHits atomic.Int32
-	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slack := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		slackHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -272,7 +272,7 @@ func TestProcessUserBuffer_HonoursChannelsAndRequeuesOnFailure(t *testing.T) {
 		defer mock.Close()
 		mock.MatchExpectationsInOrder(false)
 		mailer := &EmailSenderMock{}
-		w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer}
+		w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer, webhookTransport: slack.Client().Transport}
 
 		// New-format entry, and an old-format entry with an embedded (stale) URL:
 		// both are resolved through the subscription row.
@@ -388,7 +388,7 @@ func TestProcessUserBuffer_DigestPerDestination(t *testing.T) {
 	ctx := context.Background()
 
 	var slackBody atomic.Value
-	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slack := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		slackBody.Store(string(b))
 	}))
@@ -402,7 +402,7 @@ func TestProcessUserBuffer_DigestPerDestination(t *testing.T) {
 	mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(8, 1).
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(8, 1, "", "", slack.URL, "", false, false, true, false, false))
 	mailer := &EmailSenderMock{}
-	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer}
+	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer, webhookTransport: slack.Client().Transport}
 
 	key := bufferKey(1, "hourly")
 	e.rdb.RPush(ctx, key,
@@ -434,10 +434,10 @@ func TestProcessUserBuffer_PartialWebhookFailureAndCap(t *testing.T) {
 	ctx := context.Background()
 
 	var slackHits atomic.Int32
-	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { slackHits.Add(1) }))
+	slack := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { slackHits.Add(1) }))
 	defer slack.Close()
 	var hookHits atomic.Int32
-	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hook := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hookHits.Add(1)
 		var ev map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&ev)
@@ -452,7 +452,7 @@ func TestProcessUserBuffer_PartialWebhookFailureAndCap(t *testing.T) {
 	mock.MatchExpectationsInOrder(false)
 	mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(7, 1).
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(7, 1, "", hook.URL, slack.URL, "", false, true, true, false, false))
-	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: &EmailSenderMock{}, AsynqClient: e.client, WebhookSecret: "s"}
+	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: &EmailSenderMock{}, AsynqClient: e.client, WebhookSecret: "s", webhookTransport: slack.Client().Transport}
 
 	key := bufferKey(1, "hourly")
 	for i := 1; i <= 3; i++ {

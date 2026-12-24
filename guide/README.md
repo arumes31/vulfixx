@@ -80,7 +80,7 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 - **Alert routing** to different channels by severity or risk profile.
 - **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
-- **Webhooks** (generic, Slack, Teams) with SSRF/DNS protection and HMAC signatures, and token-authenticated personal **RSS feeds**.
+- **Webhooks** (generic, Slack, Teams) require HTTPS destinations and do not follow redirects. They use SSRF/DNS protection and HMAC signatures, and token-authenticated personal **RSS feeds**.
 - **Tiered quotas** for subscriptions and assets per user and team.
 
 <a id="ref-analyst-workspace"></a>

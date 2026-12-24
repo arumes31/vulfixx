@@ -62,21 +62,23 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 	slog.Info("ALERT: Processing multi-channel alert", "email", redacted, "cve_id", cve.CVEID)
 
 	sev, color := getSeverityInfo(cve.CVSSScore)
-	actionToken, err := auth.GenerateToken()
-	if err != nil {
-		slog.Error("ALERT: Failed to generate action token", "cve_id", cve.CVEID, "error", err)
-		return alertChannels(sub), err
-	}
-
-	// Store action token in Redis for buttons
-	actionData, err := json.Marshal(map[string]interface{}{"user_id": sub.UserID, "cve_id": cve.ID, "keyword": sub.Keyword, "subscription_id": sub.ID})
-	if err != nil {
-		slog.Error("ALERT: Failed to marshal action data", "cve_id", cve.CVEID, "error", err)
-		return alertChannels(sub), err
-	}
-	if err := w.Redis.Set(ctx, "alert_action:"+actionToken, actionData, 48*time.Hour).Err(); err != nil {
-		slog.Error("ALERT: Failed to store action token in Redis", "cve_id", cve.CVEID, "error", err)
-		return alertChannels(sub), err
+	channels := alertChannels(sub)
+	var acknowledgeToken, muteToken string
+	if slices.Contains(channels, "email") || slices.Contains(channels, "slack") || slices.Contains(channels, "teams") {
+		data := models.AlertAction{UserID: sub.UserID, CVEID: cve.ID, Keyword: sub.Keyword, SubscriptionID: sub.ID}
+		var err error
+		acknowledgeToken, err = w.issueAlertAction(ctx, models.AlertAcknowledge, data, 48*time.Hour)
+		if err != nil {
+			slog.Error("ALERT: Failed to create acknowledge link", "cve_id", cve.CVEID, "error", err)
+			return channels, err
+		}
+		if sub.EnableEmail && sub.ID > 0 {
+			muteToken, err = w.issueAlertAction(ctx, models.AlertMute, data, 24*time.Hour)
+			if err != nil {
+				// The optional mute link must not prevent delivery of the alert.
+				slog.Warn("ALERT: Failed to create mute link", "cve_id", cve.CVEID, "error", err)
+			}
+		}
 	}
 
 	baseURL := config.AppConfig.BaseURL
@@ -97,22 +99,22 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 		}()
 	}
 
-	for _, channel := range alertChannels(sub) {
+	for _, channel := range channels {
 		switch channel {
 		case "email":
 			run(channel, func() (bool, string) {
 				// Asset alerts have no subscription to mute.
-				return w.sendEmailAlert(email, cve, sev, color, actionToken, baseURL, sub.ID > 0 || sub.Keyword != ""), ""
+				return w.sendEmailAlert(email, cve, sev, color, acknowledgeToken, muteToken, baseURL), ""
 			})
 		case "webhook":
 			run(channel, func() (bool, string) { return w.sendGenericWebhook(ctx, sub.WebhookURL, cve, assetName, email) })
 		case "slack":
 			run(channel, func() (bool, string) {
-				return w.sendSlackAlert(ctx, sub.SlackWebhookURL, cve, assetName, color, actionToken, baseURL)
+				return w.sendSlackAlert(ctx, sub.SlackWebhookURL, cve, assetName, color, acknowledgeToken, baseURL)
 			})
 		case "teams":
 			run(channel, func() (bool, string) {
-				return w.sendTeamsAlert(ctx, sub.TeamsWebhookURL, cve, assetName, color, actionToken, baseURL)
+				return w.sendTeamsAlert(ctx, sub.TeamsWebhookURL, cve, assetName, color, acknowledgeToken, baseURL)
 			})
 		}
 	}
@@ -133,6 +135,21 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 		}
 	}
 	return failed, nil
+}
+
+func (w *Worker) issueAlertAction(ctx context.Context, action string, data models.AlertAction, ttl time.Duration) (string, error) {
+	token, err := auth.GenerateToken()
+	if err != nil {
+		return "", errors.New("generate alert action token")
+	}
+	value, err := json.Marshal(data)
+	if err != nil {
+		return "", errors.New("encode alert action")
+	}
+	if err := w.Redis.Set(ctx, models.AlertActionKey(action, token), value, ttl).Err(); err != nil {
+		return "", errors.New("store alert action")
+	}
+	return token, nil
 }
 
 func (w *Worker) logDelivery(userID, subID, cveID int, channel string, success bool, errMsg string) {
@@ -266,9 +283,8 @@ func (w *Worker) sendBrowserPush(userID int, cve *models.CVE) bool {
 }
 
 func (w *Worker) postJSON(ctx context.Context, webhookURL string, payload interface{}) (bool, string) {
-	parsedURL, err := url.Parse(webhookURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return false, "invalid webhook URL scheme"
+	if _, err := security.ParseWebhookURL(webhookURL); err != nil {
+		return false, err.Error()
 	}
 
 	data, err := json.Marshal(payload)
@@ -279,11 +295,11 @@ func (w *Worker) postJSON(ctx context.Context, webhookURL string, payload interf
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	client := newSafeHTTPClient(10 * time.Second)
+	client := w.webhookClient(10 * time.Second)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", webhookURL, strings.NewReader(string(data)))
 	if err != nil {
-		return false, fmt.Sprintf("failed to create request: %v", err)
+		return false, "failed to create webhook request"
 	}
 	req.Header.Set("Content-Type", "application/json")
 
@@ -300,7 +316,7 @@ func (w *Worker) postJSON(ctx context.Context, webhookURL string, payload interf
 	return false, fmt.Sprintf("status %d", resp.StatusCode)
 }
 
-func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token, baseURL string, canMute bool) bool {
+func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, acknowledgeToken, muteToken, baseURL string) bool {
 	advisories := classifyVendorAdvisories(cve.References)
 	validAdvisories := slices.DeleteFunc(slices.Clone(advisories), func(adv string) bool {
 		u, err := url.Parse(adv)
@@ -311,8 +327,6 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 	if cve.EPSSScore > 0 {
 		epssDisplay = fmt.Sprintf("%.1f%%", cve.EPSSScore*100)
 	}
-
-	escapedToken := url.QueryEscape(token)
 
 	contentTmpl := `
 		<div style="margin-bottom: 20px;">
@@ -342,12 +356,12 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 			<table width="100%" border="0" cellspacing="0" cellpadding="0">
 				<tr>
 					<td width="{{if .CanMute}}48%{{else}}100%{{end}}">
-						<a href="{{.BaseURL}}/alert-action?action=acknowledge&token={{.Token}}" class="btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">ACKNOWLEDGE</a>
+						<a href="{{.BaseURL}}/alert-action?action=acknowledge&token={{.AcknowledgeToken}}" class="btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">ACKNOWLEDGE</a>
 					</td>
 					{{if .CanMute}}
 					<td width="4%"></td>
 					<td width="48%">
-						<a href="{{.BaseURL}}/alert-action?action=mute&token={{.Token}}" class="secondary-btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">MUTE KEYWORD</a>
+						<a href="{{.BaseURL}}/alert-action?action=mute&token={{.MuteToken}}" class="secondary-btn" style="display: block; text-align: center; padding: 14px 0; margin: 0;">MUTE KEYWORD</a>
 					</td>
 					{{end}}
 				</tr>
@@ -360,27 +374,29 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 	`
 
 	data := struct {
-		CISAKEV     bool
-		Advisories  []string
-		Color       string
-		CVSSScore   string
-		Sev         string
-		EPSSDisplay string
-		Description string
-		BaseURL     string
-		Token       string
-		CanMute     bool
+		CISAKEV          bool
+		Advisories       []string
+		Color            string
+		CVSSScore        string
+		Sev              string
+		EPSSDisplay      string
+		Description      string
+		BaseURL          string
+		AcknowledgeToken string
+		MuteToken        string
+		CanMute          bool
 	}{
-		CISAKEV:     cve.CISAKEV,
-		Advisories:  validAdvisories,
-		Color:       color,
-		CVSSScore:   fmt.Sprintf("%.1f", cve.CVSSScore),
-		Sev:         sev,
-		EPSSDisplay: epssDisplay,
-		Description: cve.Description,
-		BaseURL:     baseURL,
-		Token:       escapedToken,
-		CanMute:     canMute,
+		CISAKEV:          cve.CISAKEV,
+		Advisories:       validAdvisories,
+		Color:            color,
+		CVSSScore:        fmt.Sprintf("%.1f", cve.CVSSScore),
+		Sev:              sev,
+		EPSSDisplay:      epssDisplay,
+		Description:      cve.Description,
+		BaseURL:          baseURL,
+		AcknowledgeToken: url.QueryEscape(acknowledgeToken),
+		MuteToken:        url.QueryEscape(muteToken),
+		CanMute:          muteToken != "",
 	}
 
 	body, err := RenderEmailTemplate("Security Alert: "+cve.CVEID, contentTmpl, data)
@@ -394,9 +410,8 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, token
 }
 
 func (w *Worker) sendGenericWebhook(ctx context.Context, webhookURL string, cve *models.CVE, asset, email string) (bool, string) {
-	parsedURL, err := url.Parse(webhookURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return false, "invalid scheme"
+	if _, err := security.ParseWebhookURL(webhookURL); err != nil {
+		return false, err.Error()
 	}
 
 	payloadMap := map[string]interface{}{
@@ -414,9 +429,12 @@ func (w *Worker) sendGenericWebhook(ctx context.Context, webhookURL string, cve 
 	httpCtx, httpCancel := context.WithTimeout(ctx, webhookTimeout)
 	defer httpCancel()
 
-	client := newSafeHTTPClient(webhookTimeout)
+	client := w.webhookClient(webhookTimeout)
 
-	req, _ := http.NewRequestWithContext(httpCtx, "POST", webhookURL, strings.NewReader(string(payload)))
+	req, err := http.NewRequestWithContext(httpCtx, "POST", webhookURL, strings.NewReader(string(payload)))
+	if err != nil {
+		return false, "failed to create webhook request"
+	}
 	req.Header.Set("Content-Type", "application/json")
 
 	// Webhook Signing (Item 10)
@@ -503,9 +521,9 @@ func decryptWebhookURL(stored string) string {
 	return ""
 }
 
-// allowedWebhookPorts is 80 and 443 plus any ports listed in ALLOWED_WEB_PORTS.
+// allowedWebhookPorts is 443 plus any TLS ports listed in ALLOWED_WEB_PORTS.
 func allowedWebhookPorts() map[string]bool {
-	allowedPorts := map[string]bool{"80": true, "443": true}
+	allowedPorts := map[string]bool{"443": true}
 	if extraPorts := os.Getenv("ALLOWED_WEB_PORTS"); extraPorts != "" {
 		for _, p := range strings.Split(extraPorts, ",") {
 			allowedPorts[strings.TrimSpace(p)] = true
@@ -513,6 +531,14 @@ func allowedWebhookPorts() map[string]bool {
 		slog.Warn("Worker: [SECURITY] Non-default webhook ports are enabled via ALLOWED_WEB_PORTS. Ensure internal services are not exposed.", "allowed_ports", extraPorts)
 	}
 	return allowedPorts
+}
+
+func (w *Worker) webhookClient(timeout time.Duration) *http.Client {
+	client := newSafeHTTPClient(timeout)
+	if w.webhookTransport != nil {
+		client.Transport = w.webhookTransport
+	}
+	return client
 }
 
 func newSafeHTTPClient(timeout time.Duration) *http.Client {
@@ -565,19 +591,10 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("%w: too many redirects", errRedirectBlocked)
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("%w: invalid redirect scheme", errRedirectBlocked)
-			}
-			// Security: Strip signature and timestamp if host changes
-			if req.URL.Host != via[0].URL.Host {
-				req.Header.Del("X-Vulfixx-Signature")
-				req.Header.Del("X-Vulfixx-Timestamp")
-			}
-			return nil
+		// A webhook is a credential-bearing, user-configured destination. A
+		// redirect must not transfer its body or action link to any other URL.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errRedirectBlocked
 		},
 	}
 }

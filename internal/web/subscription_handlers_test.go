@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/models"
 	"cve-tracker/internal/security"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -92,12 +93,17 @@ func TestHandleAlertAction(t *testing.T) {
 		app := setupTestApp(t, mock)
 		app.Redis = db.RedisClient
 
-		token := "action-token"
+		token := strings.Repeat("a", 64)
 		data, err := json.Marshal(map[string]interface{}{"user_id": 1, "cve_id": 100, "keyword": "test"})
 		if err != nil {
 			t.Fatalf("json.Marshal: %v", err)
 		}
 		db.RedisClient.Set(context.Background(), "alert_action:"+token, data, time.Hour)
+		wrong := httptest.NewRecorder()
+		app.HandleAlertAction(wrong, httptest.NewRequest(http.MethodPost, "/alert-action?token="+token+"&action=mute", nil))
+		if wrong.Code != http.StatusGone {
+			t.Fatalf("legacy acknowledge link accepted for mute: %d", wrong.Code)
+		}
 
 		// GET renders confirmation page (legacy query param)
 		req := httptest.NewRequest("GET", "/alert-action?token="+token+"&action=acknowledge", nil)
@@ -125,6 +131,11 @@ func TestHandleAlertAction(t *testing.T) {
 		if rrPost.Code != http.StatusOK {
 			t.Errorf("POST expected 200 OK, got %d", rrPost.Code)
 		}
+		replay := httptest.NewRecorder()
+		app.HandleAlertAction(replay, httptest.NewRequest(http.MethodPost, "/alert-action?token="+token+"&action=acknowledge", nil))
+		if replay.Code != http.StatusGone {
+			t.Fatalf("consumed link replay was not rejected: %d", replay.Code)
+		}
 	})
 
 	t.Run("DBError", func(t *testing.T) {
@@ -150,7 +161,7 @@ func TestHandleAlertAction(t *testing.T) {
 		app.Redis = rdb
 
 		userID := 1
-		token := "test-token"
+		token := strings.Repeat("b", 64)
 		action := "acknowledge"
 
 		data := map[string]interface{}{
@@ -375,7 +386,7 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 			"id":               42,
 			"keyword":          "updated-keyword",
 			"min_severity":     8.0,
-			"webhook_url":      "http://example.com/webhook",
+			"webhook_url":      "https://example.com/webhook",
 			"enable_email":     true,
 			"enable_webhook":   true,
 			"aggregation_mode": "hourly",
@@ -388,7 +399,7 @@ func TestSubscriptionHandlers_Detailed(t *testing.T) {
 		// 2. UPDATE user_subscriptions: the generic webhook is encrypted too, and
 		// fields the client did not send are NULL so COALESCE keeps them.
 		mock.ExpectExec("(?i)UPDATE user_subscriptions").
-			WithArgs("updated-keyword", 8.0, encryptedWebhookArg{plaintext: "http://example.com/webhook", t: t}, nil, nil, true, true, false, false, false, "hourly", nil, 42, 1).
+			WithArgs("updated-keyword", 8.0, encryptedWebhookArg{plaintext: "https://example.com/webhook", t: t}, nil, nil, true, true, false, false, false, "hourly", nil, 42, 1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 		// 3. INSERT INTO user_activity_logs
@@ -535,7 +546,7 @@ func TestSubscriptionsPage_EditDataIsJSON(t *testing.T) {
 // Slack and Teams URLs, before touching the database.
 func TestUpdateSubscriptionHandler_RejectsInternalWebhooks(t *testing.T) {
 	cases := map[string]string{
-		"webhook_url":       "http://internal.example/hook",
+		"webhook_url":       "https://internal.example/hook",
 		"slack_webhook_url": "https://internal.example/slack",
 		"teams_webhook_url": "https://internal.example/teams",
 	}
@@ -633,5 +644,57 @@ func TestKeywordMatching_SplitsCommaSeparatedKeywords(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestAlertActionScopeAndConsumption(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	app := setupTestApp(t, mock)
+	app.Redis = rdb
+
+	ctx := context.Background()
+	ack := strings.Repeat("c", 64)
+	mute := strings.Repeat("d", 64)
+	for action, token := range map[string]string{models.AlertAcknowledge: ack, models.AlertMute: mute} {
+		key := models.AlertActionKey(action, token)
+		if err := rdb.Set(ctx, key, `{"user_id":42,"cve_id":7,"keyword":"fixture","subscription_id":17}`, time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(method, action, token string) int {
+		rec := httptest.NewRecorder()
+		recReq := httptest.NewRequest(method, "/alert-action?token="+token+"&action="+action, nil)
+		app.HandleAlertAction(rec, recReq)
+		return rec.Code
+	}
+	if got := request(http.MethodPost, models.AlertMute, ack); got != http.StatusGone {
+		t.Fatalf("acknowledge link used for mute: %d", got)
+	}
+	if got := request(http.MethodPost, models.AlertAcknowledge, mute); got != http.StatusGone {
+		t.Fatalf("mute link used for acknowledge: %d", got)
+	}
+	if got := request(http.MethodGet, models.AlertMute, mute); got != http.StatusOK {
+		t.Fatalf("mute confirmation page: %d", got)
+	}
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM user_subscriptions WHERE id = $1 AND user_id = $2")).
+		WithArgs(17, 42).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO user_activity_logs")).
+		WithArgs(42, "alert_action", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	if got := request(http.MethodPost, models.AlertMute, mute); got != http.StatusOK {
+		t.Fatalf("expected scoped mute success: %d", got)
+	}
+	if got := request(http.MethodPost, models.AlertMute, mute); got != http.StatusGone {
+		t.Fatalf("consumed mute link replay not rejected: %d", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
