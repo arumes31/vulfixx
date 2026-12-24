@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 )
 
 // The sync writes exactly the curated list; the remote feed it used to read lived

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"cve-tracker/internal/db"
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 )
 
 func TestActivityLogHandler_Errors(t *testing.T) {

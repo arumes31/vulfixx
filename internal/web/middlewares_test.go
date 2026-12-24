@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/pashagolub/pgxmock/v5"
+	"github.com/pashagolub/pgxmock/v6"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/ulule/limiter/v3/drivers/store/memory"
 	limiter_redis "github.com/ulule/limiter/v3/drivers/store/redis"
