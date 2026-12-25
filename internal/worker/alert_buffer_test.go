@@ -76,6 +76,12 @@ func (e *bufferEnv) scheduled(t *testing.T) map[string]*asynq.TaskInfo {
 	return out
 }
 
+// expectUserEmail answers the address lookup every flush makes.
+func expectUserEmail(mock pgxmock.PgxPoolIface, userID int) {
+	mock.ExpectQuery("SELECT email FROM users WHERE id =").WithArgs(userID).
+		WillReturnRows(pgxmock.NewRows([]string{"email"}).AddRow("u@example.com"))
+}
+
 func flushJSON(p flushPayload) string { return string(mustJSONNoT(p)) }
 
 func mustJSONNoT(v any) []byte {
@@ -104,8 +110,8 @@ func TestBufferAlert_SchedulesPersistedFlushWithoutSecrets(t *testing.T) {
 		t.Fatalf("buffered %d alerts, want 2", len(blobs))
 	}
 	for _, b := range blobs {
-		if strings.Contains(b, "SECRET") || strings.Contains(b, "hooks.slack.com") {
-			t.Errorf("buffer entry contains a webhook URL: %s", b)
+		if strings.Contains(b, "SECRET") || strings.Contains(b, "hooks.slack.com") || strings.Contains(b, "u@example.com") {
+			t.Errorf("buffer entry contains a webhook URL or an address: %s", b)
 		}
 		if !strings.Contains(b, `"sub_id":7`) {
 			t.Errorf("buffer entry lacks sub_id: %s", b)
@@ -140,6 +146,7 @@ func TestBufferAlert_SeparatesModes(t *testing.T) {
 		t.Fatalf("want one flush task per mode, got %v", e.scheduled(t))
 	}
 	hourly := flushPayload{UserID: 1, Mode: "hourly", WindowEnd: fixed.Truncate(time.Hour).Add(time.Hour).Unix()}
+	expectUserEmail(mock, 1)
 	if err := w.processUserBuffer(ctx, hourly, hourly.inflightKey()); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +288,7 @@ func TestProcessUserBuffer_HonoursChannelsAndRequeuesOnFailure(t *testing.T) {
 			"sub": models.UserSubscription{ID: 7, EnableEmail: true, EnableSlack: true, SlackWebhookURL: "https://stale.example.com/x"}})
 		e.rdb.RPush(ctx, key, newEntry, oldEntry)
 
+		expectUserEmail(mock, 1)
 		// Legacy plaintext slack URL in the DB is used as-is.
 		mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(7, 1).
 			WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(7, 1, "", "", slack.URL, "", false, false, true, false, false))
@@ -316,6 +324,7 @@ func TestProcessUserBuffer_HonoursChannelsAndRequeuesOnFailure(t *testing.T) {
 		for i := 1; i <= 2; i++ {
 			e.rdb.RPush(ctx, key, mustJSON(t, map[string]any{"cve": models.CVE{CVEID: fmt.Sprintf("CVE-%d", i)}, "email": "u@example.com", "asset_name": "web"}))
 		}
+		expectUserEmail(mock, 1)
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(1, 0, 0, "email", "failure", "smtp down").
 			WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -337,6 +346,7 @@ func TestProcessUserBuffer_HonoursChannelsAndRequeuesOnFailure(t *testing.T) {
 
 		// The retry delivers exactly the kept alerts.
 		mailer.Err = nil
+		expectUserEmail(mock, 1)
 		mock.ExpectExec("INSERT INTO notification_delivery_logs").WithArgs(1, 0, 0, "email", "success", "").
 			WillReturnResult(pgxmock.NewResult("INSERT", 1))
 		if err := w.processUserBuffer(ctx, p, inflight); err != nil {
@@ -366,6 +376,7 @@ func TestProcessUserBuffer_DeliversInflightBatchFirst(t *testing.T) {
 	e.rdb.RPush(ctx, p.inflightKey(), mustJSON(t, map[string]any{"cve": models.CVE{CVEID: "CVE-A"}, "email": "u@example.com"}))
 	e.rdb.RPush(ctx, bufferKey(1, "daily"), mustJSON(t, map[string]any{"cve": models.CVE{CVEID: "CVE-B"}, "email": "u@example.com"}))
 
+	expectUserEmail(mock, 1)
 	if err := w.processUserBuffer(ctx, p, p.inflightKey()); err != nil {
 		t.Fatal(err)
 	}
@@ -401,6 +412,7 @@ func TestProcessUserBuffer_DigestPerDestination(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(7, 1, "", "", "", "", true, false, false, false, false))
 	mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(8, 1).
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(8, 1, "", "", slack.URL, "", false, false, true, false, false))
+	expectUserEmail(mock, 1)
 	mailer := &EmailSenderMock{}
 	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer, webhookTransport: slack.Client().Transport}
 
@@ -452,6 +464,7 @@ func TestProcessUserBuffer_PartialWebhookFailureAndCap(t *testing.T) {
 	mock.MatchExpectationsInOrder(false)
 	mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(7, 1).
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(7, 1, "", hook.URL, slack.URL, "", false, true, true, false, false))
+	expectUserEmail(mock, 1)
 	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: &EmailSenderMock{}, AsynqClient: e.client, WebhookSecret: "s", webhookTransport: slack.Client().Transport}
 
 	key := bufferKey(1, "hourly")
@@ -479,9 +492,45 @@ func TestProcessUserBuffer_PartialWebhookFailureAndCap(t *testing.T) {
 	// The retry resends only the failed webhook event, not the Slack digest.
 	mock.ExpectQuery("SELECT id, user_id, COALESCE\\(keyword").WithArgs(7, 1).
 		WillReturnRows(pgxmock.NewRows(bufferSubCols).AddRow(7, 1, "", hook.URL, slack.URL, "", false, true, true, false, false))
+	expectUserEmail(mock, 1)
 	_ = w.processUserBuffer(ctx, p, p.inflightKey())
 	if hookHits.Load() != 3 || slackHits.Load() != 1 {
 		t.Errorf("after retry: webhook events = %d, slack posts = %d; want 3 and 1", hookHits.Load(), slackHits.Load())
+	}
+}
+
+// A digest goes to the address the account has now, not to the one it had when the
+// alert was buffered, and nowhere once the account is deleted.
+func TestProcessUserBuffer_UsesCurrentAddress(t *testing.T) {
+	useFixedClock(t)
+	ctx := context.Background()
+	p := flushPayload{UserID: 1, Mode: "daily", WindowEnd: 1}
+	for name, tt := range map[string]struct {
+		rows   *pgxmock.Rows
+		wantTo string
+	}{
+		"changed": {pgxmock.NewRows([]string{"email"}).AddRow("new@example.com"), "new@example.com"},
+		"deleted": {pgxmock.NewRows([]string{"email"}), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBufferEnv(t)
+			mock, _ := pgxmock.NewPool()
+			defer mock.Close()
+			mailer := &EmailSenderMock{}
+			w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer}
+			// An entry of an older version, which still stored the address.
+			e.rdb.RPush(ctx, bufferKey(1, "daily"), mustJSON(t, map[string]any{"cve": models.CVE{CVEID: "CVE-1"}, "email": "old@example.com"}))
+			mock.ExpectQuery("SELECT email FROM users WHERE id =").WithArgs(1).WillReturnRows(tt.rows)
+			if err := w.processUserBuffer(ctx, p, p.inflightKey()); err != nil {
+				t.Fatal(err)
+			}
+			if mailer.LastTo != tt.wantTo {
+				t.Errorf("digest went to %q, want %q", mailer.LastTo, tt.wantTo)
+			}
+			if n, _ := e.rdb.Exists(ctx, p.inflightKey(), bufferKey(1, "daily")).Result(); n != 0 {
+				t.Error("the batch should be gone")
+			}
+		})
 	}
 }
 
@@ -501,6 +550,7 @@ func TestHandleFlushAlertBufferTask_LegacyPayload(t *testing.T) {
 	w := &Worker{Pool: mock, Redis: e.rdb, Mailer: mailer}
 	e.rdb.RPush(context.Background(), "alert_buffer:3", mustJSON(t, map[string]any{"cve": models.CVE{CVEID: "CVE-OLD"}, "email": "u@example.com"}))
 
+	expectUserEmail(mock, 3)
 	if err := w.handleFlushAlertBufferTask(context.Background(), asynq.NewTask(flushAlertBufferTask, []byte(`{"user_id":3}`))); err != nil {
 		t.Fatal(err)
 	}

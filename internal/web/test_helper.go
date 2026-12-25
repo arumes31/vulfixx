@@ -134,6 +134,7 @@ func setSessionUser(t *testing.T, app *App, r *http.Request, userID int, isAdmin
 		t.Fatalf("failed to get session: %v", err)
 	}
 	session.Values["user_id"] = userID
+	session.Values["login_at"] = app.Now().Unix()
 	session.Values["is_admin"] = isAdmin
 	rr := httptest.NewRecorder()
 	err = session.Save(r, rr)

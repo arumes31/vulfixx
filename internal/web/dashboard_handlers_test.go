@@ -154,6 +154,7 @@ func TestDashboardHandler_TeamView(t *testing.T) {
 	// Mock team_id in session
 	session, _ := app.SessionStore.Get(req, "vulfixx-session")
 	session.Values["user_id"] = userID
+	session.Values["login_at"] = app.Now().Unix()
 	session.Values["team_id"] = teamID
 	rr_session := httptest.NewRecorder()
 	_ = session.Save(req, rr_session)

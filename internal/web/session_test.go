@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gorilla/sessions"
@@ -85,12 +86,14 @@ func TestInitRedisSession(t *testing.T) {
 func TestApp_SessionMethods(t *testing.T) {
 	app := &App{
 		SessionStore: sessions.NewCookieStore([]byte("test-secret")),
+		Now:          time.Now,
 	}
 
 	t.Run("GetActiveUserID_Success", func(t *testing.T) {
 		req, _ := http.NewRequest("GET", "/", nil)
 		session, _ := app.SessionStore.Get(req, "vulfixx-session")
 		session.Values["user_id"] = 123
+		session.Values["login_at"] = app.Now().Unix()
 
 		id, ok := app.GetActiveUserID(req)
 		if !ok || id != 123 {

@@ -21,33 +21,38 @@ import (
 
 var regexCache sync.Map
 
-// regexCacheLen bounds regexCache: patterns come from users, and a cache that
-// never evicts lets one account grow the process until it is OOM-killed.
-var regexCacheLen atomic.Int64
+// regexCacheCost sums the cost of regexCache's entries. Patterns come from users, so
+// the cache is bounded by size, not by count, and starts over once it is full.
+var regexCacheCost atomic.Int64
 
-const maxRegexCacheEntries = 5000
+const (
+	maxRegexCacheCost = 1_000_000 // under 100 MB: up to 75 bytes per unit, measured
+	regexBaseCost     = 100       // what even the smallest compiled pattern takes
+)
 
-func cacheRegex(pattern string, re *regexp.Regexp) {
-	if regexCacheLen.Load() >= maxRegexCacheEntries {
-		return // still correct, just compiled again next time
+func cacheRegex(pattern string, re *regexp.Regexp, cost int) {
+	if regexCacheCost.Load() >= maxRegexCacheCost {
+		regexCache.Clear()
+		regexCacheCost.Store(0)
 	}
 	if _, loaded := regexCache.LoadOrStore(pattern, re); !loaded {
-		regexCacheLen.Add(1)
+		regexCacheCost.Add(int64(regexBaseCost + cost))
 	}
 }
 
-// maxRepeatBudget caps the summed counted repetition (a{n}, a{n,m}) of one
-// pattern. RE2 expands counted repeats, so "a{1000}" x 280 fits in 2000 chars
-// yet compiles to megabytes and takes about a second of CPU.
-const maxRepeatBudget = 200
+// maxPatternCost caps the compiled size of one pattern, see patternCost.
+const maxPatternCost = 4000
 
-func repeatCost(re *syntax.Regexp) int {
-	cost := 0
-	if re.Op == syntax.OpRepeat {
-		cost = max(re.Min, re.Max)
-	}
+// patternCost estimates the size of the compiled pattern: its characters and the bounds
+// of its character classes, times the counted repeats around them, which RE2 expands.
+// Both "a{1000}" x 280 and `\pL` x 600 fit in 2000 characters yet compile to megabytes.
+func patternCost(re *syntax.Regexp) int {
+	cost := 1 + len(re.Rune)
 	for _, sub := range re.Sub {
-		cost += repeatCost(sub)
+		cost += patternCost(sub)
+	}
+	if re.Op == syntax.OpRepeat {
+		cost *= max(re.Min, re.Max, 1)
 	}
 	return cost
 }
@@ -65,7 +70,7 @@ func getKeywordRegex(keyword string) *regexp.Regexp {
 		return val.(*regexp.Regexp)
 	}
 	re := regexp.MustCompile(pattern)
-	cacheRegex(pattern, re)
+	cacheRegex(pattern, re, len(pattern))
 	return re
 }
 
@@ -95,13 +100,17 @@ func getPatternRegex(pattern string) (*regexp.Regexp, error) {
 		return nil, fmt.Errorf("regex pattern has nested quantifiers (ReDoS risk): %s", pattern)
 	}
 
-	if repeatCost(sre) > maxRepeatBudget {
-		return nil, fmt.Errorf("regex pattern repeats too much (counted repetitions may total at most %d)", maxRepeatBudget)
+	cost := patternCost(sre)
+	if cost > maxPatternCost {
+		return nil, errors.New("regex pattern is too large: use fewer counted repetitions or Unicode classes")
 	}
 
-	re, err := regexp.Compile(pattern)
+	// A pattern that starts with ^ also gets a "one-pass" program, which copies the next
+	// character class into every ^ or group before it: megabytes that patternCost does not
+	// see. The empty group in front turns that off and does not change what matches.
+	re, err := regexp.Compile("(?:)" + pattern)
 	if err == nil {
-		cacheRegex(pattern, re)
+		cacheRegex(pattern, re, cost)
 	}
 	return re, err
 }

@@ -61,6 +61,7 @@ func TestAdminUserManagementHandler(t *testing.T) {
 			req := httptest.NewRequest("GET", "/admin/users", nil)
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = 1
+			session.Values["login_at"] = app.Now().Unix()
 			session.Values["is_admin"] = true
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
@@ -201,6 +202,7 @@ func TestAdminDeleteUserHandler(t *testing.T) {
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			if tt.userID != 0 {
 				session.Values["user_id"] = tt.userID
+				session.Values["login_at"] = app.Now().Unix()
 				session.Values["is_admin"] = true
 			}
 			if tt.csrfInSession != "" {
@@ -251,6 +253,7 @@ func TestAdminDeleteUser_RevokesSessions(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	session, _ := app.SessionStore.Get(req, "vulfixx-session")
 	session.Values["user_id"] = 1
+	session.Values["login_at"] = app.Now().Unix()
 	session.Values["is_admin"] = true
 	session.Values["admin_csrf_token"] = "tok"
 	app.AdminDeleteUserHandler(httptest.NewRecorder(), req)

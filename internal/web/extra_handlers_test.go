@@ -211,6 +211,7 @@ func TestUpdateCVEStatusHandler(t *testing.T) {
 
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			if tt.activeTeamID > 0 {
 				session.Values["team_id"] = tt.activeTeamID
 			}
@@ -373,6 +374,7 @@ func TestUpdateCVENoteHandler_Detailed(t *testing.T) {
 			if tt.userID > 0 {
 				session, _ := app.SessionStore.Get(req, "vulfixx-session")
 				session.Values["user_id"] = tt.userID
+				session.Values["login_at"] = app.Now().Unix()
 				if tt.activeTeamID > 0 {
 					session.Values["team_id"] = tt.activeTeamID
 				}
@@ -627,6 +629,7 @@ func TestBulkUpdateCVEStatusHandler_Detailed(t *testing.T) {
 			if tt.userID > 0 {
 				session, _ := app.SessionStore.Get(req, "vulfixx-session")
 				session.Values["user_id"] = tt.userID
+				session.Values["login_at"] = app.Now().Unix()
 				if tt.activeTeamID > 0 {
 					session.Values["team_id"] = tt.activeTeamID
 				}

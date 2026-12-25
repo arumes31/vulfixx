@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -458,5 +459,46 @@ func TestMatchTOTPCounterRejectsEmptySecret(t *testing.T) {
 	}
 	if _, ok := matchTOTPCounter(code, "", now); ok {
 		t.Error("a code for the empty secret was accepted")
+	}
+}
+
+// One network cannot use up the mail budget of someone else's address.
+func TestReserveVerificationMail(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	limited := func(ip, email string) bool {
+		r := httptest.NewRequest("POST", "/register", nil)
+		r.RemoteAddr = ip + ":1234"
+		l, err := app.reserveVerificationMail(r, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+
+	for i := range mailNetworkMaxAttempts {
+		if limited("198.51.100.1", "victim+"+strconv.Itoa(i)+"@example.com") {
+			t.Fatalf("mail %d from one network was refused", i+1)
+		}
+	}
+	for range 2 * mailAddressMaxAttempts {
+		if !limited("198.51.100.1", "Victim@example.com") {
+			t.Fatal("one network exceeded its limit")
+		}
+	}
+	for i := mailNetworkMaxAttempts; i < mailAddressMaxAttempts; i++ {
+		if limited("203.0.113."+strconv.Itoa(i), "victim@example.com") {
+			t.Fatalf("mail %d in total was refused: another network used up the budget", i+1)
+		}
+	}
+	if !limited("203.0.113.200", "victim@example.com") {
+		t.Error("the total limit of the address does not apply")
+	}
+	if limited("203.0.113.200", "someone@example.com") {
+		t.Error("the limit applies to other addresses")
 	}
 }

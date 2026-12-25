@@ -122,6 +122,8 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 		r.Method("GET", "/teams/join", app.RateLimitMiddleware(http.HandlerFunc(app.JoinTeamHandler)))
 		r.Method("POST", "/teams/join", app.RateLimitMiddleware(http.HandlerFunc(app.JoinTeamHandler)))
 		r.Method("POST", "/teams/leave", app.RateLimitMiddleware(http.HandlerFunc(app.LeaveTeamHandler)))
+		r.Method("POST", "/teams/invite/rotate", app.RateLimitMiddleware(http.HandlerFunc(app.RotateInviteHandler)))
+		r.Method("POST", "/teams/members/remove", app.RateLimitMiddleware(http.HandlerFunc(app.RemoveTeamMemberHandler)))
 		r.Method("POST", "/teams/switch", app.RateLimitMiddleware(http.HandlerFunc(app.SwitchTeamHandler)))
 
 		// Admin routes

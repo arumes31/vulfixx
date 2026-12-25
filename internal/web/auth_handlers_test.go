@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"cve-tracker/internal/auth"
 	"cve-tracker/internal/db"
 	"database/sql"
@@ -214,16 +215,43 @@ func TestVerifyEmailHandler(t *testing.T) {
 		t.Fatalf("GET should render the confirmation form, got %d", getRR.Code)
 	}
 
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
-		WithArgs("valid-token").
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-	req := confirmPost("/verify-email", "valid-token")
+	hash, err := auth.HashPassword("owner-password")
+	if err != nil {
+		t.Fatalf("failed to hash password: %v", err)
+	}
+	post := func(password string, verifies bool) string {
+		mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").WithArgs("valid-token").
+			WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hash))
+		if verifies {
+			mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
+				WithArgs("valid-token").
+				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		}
+		req := confirmPost("/verify-email", "valid-token")
+		req.Form = url.Values{"token": {"valid-token"}, "password": {password}}
+		rr := httptest.NewRecorder()
+		app.VerifyEmailHandler(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Errorf("expected status 200, got %d", rr.Code)
+		}
+		return rr.Body.String()
+	}
 
+	// Someone else registered the address: the mailbox owner does not know that password,
+	// so the account stays unverified (no UPDATE is expected) and the form is shown again.
+	if body := post("another-password", false); !strings.Contains(body, `role="alert"`) || !strings.Contains(body, `value="valid-token"`) {
+		t.Error("a wrong password should show the form again with an error")
+	}
+	if body := post("owner-password", true); !strings.Contains(body, "Email verified successfully") {
+		t.Error("the right password should verify the account")
+	}
+
+	// Guesses share the login budget of the network; over it, no password is checked.
+	app.Redis.Set(context.Background(), loginIPFailureKey("192.0.2.1"), loginIPMaxFailures, time.Minute)
 	rr := httptest.NewRecorder()
-	app.VerifyEmailHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", rr.Code)
+	app.VerifyEmailHandler(rr, confirmPost("/verify-email", "valid-token"))
+	if !strings.Contains(rr.Body.String(), "Too many attempts") {
+		t.Error("expected the attempt limit to apply")
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {

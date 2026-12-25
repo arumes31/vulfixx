@@ -168,8 +168,8 @@ func TestVerifyEmailDBFail(t *testing.T) {
 	defer mock.Close()
 	ctx := context.Background()
 
-	mock.ExpectExec("UPDATE users").WithArgs("token").WillReturnError(errors.New("db fail"))
-	err = VerifyEmail(ctx, "token")
+	mock.ExpectQuery("SELECT password_hash FROM users").WithArgs("token").WillReturnError(errors.New("db fail"))
+	err = VerifyEmail(ctx, "token", "password")
 	if err == nil || err.Error() != "db fail" {
 		t.Errorf("expected db fail, got %v", err)
 	}

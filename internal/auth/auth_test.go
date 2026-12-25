@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pashagolub/pgxmock/v6"
 )
@@ -67,21 +68,28 @@ func TestAuthMock(t *testing.T) {
 		t.Fatalf("Failed to register: %v", err)
 	}
 
-	// Test VerifyEmail
-	mock.ExpectExec("UPDATE users SET is_email_verified = TRUE").
-		WithArgs(token).
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-
-	err = VerifyEmail(ctx, token)
-	if err != nil {
-		t.Fatalf("Failed to verify email: %v", err)
-	}
-
-	// Test Login
+	// Test VerifyEmail: the link alone is not enough, a wrong password changes nothing.
 	hashedPassword, err := HashPassword("password")
 	if err != nil {
 		t.Fatalf("failed to hash password: %v", err)
 	}
+	mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").
+		WithArgs(token).
+		WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hashedPassword))
+	if err := VerifyEmail(ctx, token, "not-the-password"); !errors.Is(err, ErrWrongPassword) {
+		t.Fatalf("VerifyEmail with a wrong password = %v, want ErrWrongPassword", err)
+	}
+	mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").
+		WithArgs(token).
+		WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hashedPassword))
+	mock.ExpectExec("UPDATE users SET is_email_verified = TRUE").
+		WithArgs(token).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	if err := VerifyEmail(ctx, token, "password"); err != nil {
+		t.Fatalf("Failed to verify email: %v", err)
+	}
+
+	// Test Login
 	rows := pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
 		AddRow(1, "test@example.com", hashedPassword, true, false, "", false)
 	mock.ExpectQuery("SELECT id, email, password_hash").
@@ -214,8 +222,8 @@ func TestAuthErrors(t *testing.T) {
 	t.Run("VerifyEmailInvalidToken", func(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
-		mock.ExpectExec("UPDATE users").WithArgs("bad").WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-		err := VerifyEmail(ctx, "bad")
+		mock.ExpectQuery("SELECT password_hash FROM users").WithArgs("bad").WillReturnError(pgx.ErrNoRows)
+		err := VerifyEmail(ctx, "bad", "password")
 		if err == nil || err.Error() != "invalid or expired token" {
 			t.Errorf("expected invalid token error, got %v", err)
 		}

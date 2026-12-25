@@ -77,7 +77,7 @@ func (w *Worker) sendVerificationEmail(email, token string) error {
 	link := fmt.Sprintf("%s/verify-email?token=%s", baseURL, encodedToken)
 
 	contentTmpl := `
-		<p>Welcome to <strong>Vulfixx</strong>, your modern threat intelligence platform. Please verify your email address to activate your access profile.</p>
+		<p>Welcome to <strong>Vulfixx</strong>, your modern threat intelligence platform. Please verify your email address to activate your access profile. You will be asked for the password you registered with.</p>
 		<div style="text-align: center; margin: 30px 0;">
 			<a href="{{.Link}}" class="btn">Verify Account</a>
 		</div>

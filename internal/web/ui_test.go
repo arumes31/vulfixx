@@ -215,7 +215,12 @@ func TestUI_TeamPageStructure(t *testing.T) {
 	mock.ExpectQuery("(?is)SELECT t.id, t.name, t.invite_code, tm.role, t.created_at").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "name", "invite_code", "role", "created_at"}).
-			AddRow(1, "Team1", "INVITE123", "owner", time.Now()))
+			AddRow(1, "Team1", "INVITE123", "owner", time.Now()).
+			AddRow(2, "Team2", "HIDDEN456", "member", time.Now()))
+	mock.ExpectQuery("(?is)SELECT m.team_id, u.id, u.email").
+		WithArgs(1).
+		WillReturnRows(pgxmock.NewRows([]string{"team_id", "id", "email"}).
+			AddRow(1, 7, "member@example.com"))
 
 	expectBaseQueries(mock, 1)
 
@@ -236,6 +241,16 @@ func TestUI_TeamPageStructure(t *testing.T) {
 		}
 		if !strings.Contains(rr.Body.String(), "INVITE123") {
 			t.Errorf("Invite code not found")
+		}
+		if strings.Contains(rr.Body.String(), "HIDDEN456") {
+			t.Errorf("a member must not see the invite code")
+		}
+		if n := doc.Find(".rotate-invite").Length(); n != 1 {
+			t.Errorf("got %d buttons for a new invite code, want 1 for the owned team", n)
+		}
+		remove := doc.Find(`.remove-member[data-id="1"][data-user="7"]`)
+		if label, _ := remove.Attr("aria-label"); label != "Remove member@example.com from Team1" {
+			t.Errorf("remove button label = %q", label)
 		}
 	})
 

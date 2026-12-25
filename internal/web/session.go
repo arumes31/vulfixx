@@ -21,6 +21,62 @@ var store sessions.Store
 // values it must stay in step with.
 const sessionMaxAge = 86400 * 7
 
+// sessionMaxLifetime ends a session this long after its login, however active it is.
+// The user_sessions set expires after the same time without a login, so every session
+// that is still valid can be found and revoked.
+const sessionMaxLifetime = 30 * 24 * time.Hour
+
+const sessionKeyPrefix = "vulfixx_session:"
+
+var errSessionRevoked = errors.New("session was revoked or has expired")
+
+// revocableStore keeps a deleted session deleted. redisstore writes unconditionally, so
+// a request that loaded its session before a revocation would write it back, signed in.
+type revocableStore struct {
+	*redisstore.RedisStore
+	client redis.UniversalClient
+}
+
+func (s *revocableStore) Get(r *http.Request, name string) (*sessions.Session, error) {
+	return sessions.GetRegistry(r).Get(s, name)
+}
+
+func (s *revocableStore) New(r *http.Request, name string) (*sessions.Session, error) {
+	session, err := s.RedisStore.New(r, name)
+	if session.IsNew {
+		// No data for the cookie's id: never create a key under an id the client chose,
+		// it would let a concurrent request save the revoked session under it again.
+		session.ID = ""
+	}
+	return session, err
+}
+
+func (s *revocableStore) Save(r *http.Request, w http.ResponseWriter, session *sessions.Session) error {
+	if session.IsNew || session.Options.MaxAge <= 0 {
+		if err := s.RedisStore.Save(r, w, session); err != nil {
+			return err
+		}
+		session.IsNew = false
+		return nil
+	}
+	b, err := redisstore.GobSerializer{}.Serialize(session)
+	if err != nil {
+		return err
+	}
+	// XX: only overwrite, never recreate.
+	saved, err := s.client.SetXX(r.Context(), sessionKeyPrefix+session.ID, b, time.Duration(session.Options.MaxAge)*time.Second).Result()
+	if err != nil {
+		return err
+	}
+	if !saved {
+		return errSessionRevoked
+	}
+	cookie := sessions.NewCookie(session.Name(), session.ID, session.Options) // #nosec G124 -- copies Secure, HttpOnly and SameSite from the store options
+	cookie.Secure = session.Options.Secure                                    // NewCookie copies it too, but CodeQL cannot see that
+	http.SetCookie(w, cookie)
+	return nil
+}
+
 // regenerateSession rotates the session identifier after a successful authentication.
 // That is what stops an attacker who planted a session ID before login from riding the
 // same ID into the authenticated session.
@@ -81,7 +137,7 @@ func InitRedisSession(client db.RedisProvider, key []byte, secure bool) (session
 		return nil, err
 	}
 
-	rs.KeyPrefix("vulfixx_session:")
+	rs.KeyPrefix(sessionKeyPrefix)
 	rs.Options(sessions.Options{
 		Path:     "/",
 		MaxAge:   86400 * 7,
@@ -90,8 +146,8 @@ func InitRedisSession(client db.RedisProvider, key []byte, secure bool) (session
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	store = rs
-	return rs, nil
+	store = &revocableStore{RedisStore: rs, client: rClient}
+	return store, nil
 }
 
 func GetSessionStore() sessions.Store {
@@ -138,6 +194,11 @@ func (a *App) GetActiveUserID(r *http.Request) (int, bool) {
 	}
 	session, err := a.SessionStore.Get(r, "vulfixx-session")
 	if err != nil {
+		return 0, false
+	}
+	// Sessions from before login_at existed have none and must sign in again.
+	loginAt, ok := getSessionInt64(session.Values["login_at"])
+	if !ok || a.Now().Sub(time.Unix(loginAt, 0)) > sessionMaxLifetime {
 		return 0, false
 	}
 	return getSessionInt(session.Values["user_id"])
@@ -192,12 +253,19 @@ func (a *App) EnforceConcurrentSessions(ctx context.Context, userID int, session
 	// ⚡ Bolt: Using strconv and concatenation instead of fmt.Sprintf to reduce allocation and reflection overhead
 	key := "user_sessions:" + strconv.Itoa(userID)
 	now := time.Now().Unix()
+	ctx = context.WithoutCancel(ctx) // a client that disconnects must not leave an untracked session
 
 	// Add/update current session ID with timestamp score
-	_, _ = a.Redis.ZAdd(ctx, key, redis.Z{Score: float64(now), Member: sessionID}).Result()
+	if err := a.Redis.ZAdd(ctx, key, redis.Z{Score: float64(now), Member: sessionID}).Err(); err != nil {
+		// Nothing could revoke an untracked session, so it must not live on.
+		// #nosec G706 -- userID is an integer
+		log.Printf("Error tracking session of user %d, ending it: %v", userID, err)
+		a.Redis.Del(ctx, sessionKeyPrefix+sessionID)
+		return
+	}
 
 	// Expire the user sessions ZSet key after 30 days of inactivity to prevent Redis memory leaks
-	_, _ = a.Redis.Expire(ctx, key, 30*24*time.Hour).Result()
+	_, _ = a.Redis.Expire(ctx, key, sessionMaxLifetime).Result()
 
 	// Get total session count
 	count, err := a.Redis.ZCard(ctx, key).Result()
@@ -211,10 +279,7 @@ func (a *App) EnforceConcurrentSessions(ctx context.Context, userID int, session
 		oldSessions, err := a.Redis.ZRange(ctx, key, 0, count-int64(maxSessions)-1).Result()
 		if err == nil {
 			for _, oldSessionID := range oldSessions {
-				// Delete session key in Redis session prefix vulfixx_session:
-				_, _ = a.Redis.Del(ctx, "vulfixx_session:"+oldSessionID).Result()
-				// Remove from ZSet
-				_, _ = a.Redis.ZRem(ctx, key, oldSessionID).Result()
+				a.endSession(ctx, key, oldSessionID)
 			}
 		}
 	}
@@ -229,6 +294,7 @@ func (a *App) RevokeUserSessions(ctx context.Context, userID int, keepSessionID 
 	}
 	// ⚡ Bolt: Using strconv and concatenation instead of fmt.Sprintf to reduce allocation and reflection overhead
 	key := "user_sessions:" + strconv.Itoa(userID)
+	ctx = context.WithoutCancel(ctx) // the password is already changed: finish even if the client is gone
 	sessionIDs, err := a.Redis.ZRange(ctx, key, 0, -1).Result()
 	if err != nil {
 		// #nosec G706 -- userID is an integer
@@ -239,9 +305,18 @@ func (a *App) RevokeUserSessions(ctx context.Context, userID int, keepSessionID 
 		if sid == keepSessionID {
 			continue
 		}
-		_, _ = a.Redis.Del(ctx, "vulfixx_session:"+sid).Result()
-		_, _ = a.Redis.ZRem(ctx, key, sid).Result()
+		a.endSession(ctx, key, sid)
 	}
+}
+
+// endSession deletes a session. It stays in the user's set when that fails, so the next
+// revocation finds it again.
+func (a *App) endSession(ctx context.Context, userSessionsKey, sessionID string) {
+	if err := a.Redis.Del(ctx, sessionKeyPrefix+sessionID).Err(); err != nil {
+		log.Printf("Error deleting a session of %s: %v", userSessionsKey, err) // #nosec G706 -- the key holds an integer
+		return
+	}
+	_ = a.Redis.ZRem(ctx, userSessionsKey, sessionID).Err()
 }
 
 // untrackSession removes a session from the user's concurrent-session set,
