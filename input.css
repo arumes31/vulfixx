@@ -2,20 +2,16 @@
 @plugin "@tailwindcss/forms";
 
 @theme {
-  --color-background: #10141a;
   --color-surface: #10141a;
   --color-surface-container: #1c2026;
   --color-surface-container-low: #181c22;
-  --color-surface-container-highest: #31353c;
   --color-surface-container-high: #262a31;
   --color-surface-container-lowest: #0a0e14;
-  --color-surface-variant: #31353c;
   --color-on-surface: #dfe2eb;
   --color-on-surface-variant: #c2c6d7;
   --color-primary: #00daf3;
   --color-primary-container: #009fb2;
   --color-on-primary: #00363d;
-  --color-secondary: #ffb4a2;
   --color-tertiary: #ffb778;
   --color-tertiary-container: #d77900;
   --color-error: #ffb4ab;
@@ -38,7 +34,6 @@
   --font-sans: "Inter", sans-serif;
   --font-display: "Space Grotesk", sans-serif;
   --font-label: "Inter", sans-serif;
-  --font-body: "Inter", sans-serif;
 }
 
 @layer base {

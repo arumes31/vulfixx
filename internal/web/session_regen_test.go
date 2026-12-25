@@ -85,6 +85,9 @@ func TestLoginHandlerIssuesSessionCookie(t *testing.T) {
 	if rr.Code != http.StatusFound {
 		t.Fatalf("expected 302 to /dashboard, got %d", rr.Code)
 	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
 
 	// Walk every Set-Cookie for the session and keep the last, which is what a browser
 	// applies. The bug produced only deletion cookies, so there was no survivor.

@@ -19,15 +19,14 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
 	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, incl. broadcast
-	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 well-known prefix
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
-	netip.MustParsePrefix("100::/64"),        // discard-only
 	netip.MustParsePrefix("2001::/23"),       // IETF protocol assignments (incl. Teredo)
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 	netip.MustParsePrefix("2002::/16"),       // 6to4 (embeds arbitrary IPv4)
-	netip.MustParsePrefix("fc00::/7"),        // unique local
-	netip.MustParsePrefix("fec0::/10"),       // deprecated site-local
 }
+
+// ipv6Global is the only IPv6 block IANA has allocated for global unicast. Everything
+// outside it (IPv4-compatible and -translated, NAT64, unique local, SRv6) is refused.
+var ipv6Global = netip.MustParsePrefix("2000::/3")
 
 // IsIPSafe checks if an IP is safe for outbound requests. It is deny-by-default:
 // only global unicast addresses outside all special-purpose ranges are allowed.
@@ -60,6 +59,9 @@ func IsIPSafe(ip net.IP) bool {
 func isPublicAddr(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	if addr.Is6() && !ipv6Global.Contains(addr) {
 		return false
 	}
 	for _, p := range blockedPrefixes {

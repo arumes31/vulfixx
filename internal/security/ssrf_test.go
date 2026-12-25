@@ -22,6 +22,7 @@ func TestIsIPSafe(t *testing.T) {
 		{"192.168.1.1", false, false},
 		{"172.16.0.1", false, false},
 		{"169.254.0.1", false, false},
+		{"169.254.169.254", false, false}, // cloud metadata
 		{"::1", false, false},
 		{"0.0.0.0", false, false},
 		{"100.64.0.1", false, false},
@@ -37,6 +38,14 @@ func TestIsIPSafe(t *testing.T) {
 		{"64:ff9b::a00:1", false, false},
 		{"2002:a00:1::", false, false},
 		{"2001:db8::1", false, false},
+		// IPv6 outside 2000::/3, including forms that carry an internal IPv4 address
+		{"::7f00:1", false, false},
+		{"::a00:1", false, false},
+		{"::ffff:0:a00:1", false, false},
+		{"64:ff9b:1::a00:1", false, false},
+		{"100::1", false, false},
+		{"5f00::1", false, false},
+		{"fec0::1", false, false},
 		{"::ffff:127.0.0.1", false, false},
 		{"::ffff:100.64.0.1", false, false},
 		{"::ffff:8.8.8.8", false, true},

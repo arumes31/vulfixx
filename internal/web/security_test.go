@@ -45,6 +45,9 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 			t.Errorf("handler returned wrong header %s: got %v want %v", key, value, expectedValue)
 		}
 	}
+	if rr.Header().Get("Content-Security-Policy") == "" {
+		t.Error("expected header Content-Security-Policy to be set")
+	}
 }
 
 func TestCSRFProtection(t *testing.T) {

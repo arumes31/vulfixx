@@ -186,6 +186,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		if rr.Code != http.StatusInternalServerError {
 			t.Errorf("expected 500, got %d", rr.Code)
 		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("unmet expectations: %v", err)
+		}
 	})
 
 	t.Run("Success", func(t *testing.T) {

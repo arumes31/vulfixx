@@ -314,7 +314,7 @@ func TestUpdateCVENoteHandler_Detailed(t *testing.T) {
 					WithArgs(1, pgxmock.AnyArg(), 10, "test note").
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
 				mock.ExpectExec("INSERT INTO user_activity_logs").
-					WithArgs(1, pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+					WithArgs(1, "cve_note_updated", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
 			},
 			expectedStatus: http.StatusOK,
@@ -334,7 +334,7 @@ func TestUpdateCVENoteHandler_Detailed(t *testing.T) {
 					WithArgs(1, pgxmock.AnyArg(), 10, "test note").
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
 				mock.ExpectExec("INSERT INTO user_activity_logs").
-					WithArgs(1, pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+					WithArgs(1, "cve_note_updated", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
 			},
 			expectedStatus: http.StatusOK,
@@ -362,7 +362,6 @@ func TestUpdateCVENoteHandler_Detailed(t *testing.T) {
 				t.Fatalf("setup mock db: %v", err)
 			}
 			defer mock.Close()
-			mock.MatchExpectationsInOrder(false)
 
 			app := setupTestApp(t, mock)
 			tt.mockExpect(mock)
@@ -617,7 +616,6 @@ func TestBulkUpdateCVEStatusHandler_Detailed(t *testing.T) {
 				t.Fatalf("setup mock db: %v", err)
 			}
 			defer mock.Close()
-			mock.MatchExpectationsInOrder(false)
 
 			app := setupTestApp(t, mock)
 			tt.mockExpect(mock)

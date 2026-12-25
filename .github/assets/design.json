@@ -1,20 +1,21 @@
-[
-  "Vulfixx",
-  "Track vulnerabilities and route relevant alerts",
-  "#7D4268",
-  "#365A9D",
-  "M39 7l24 9v16c0 12-10 22-24 29-14-7-24-17-24-29V16z M29 36l7 7 15-18",
-  [
-    "Sync advisories",
-    "Match your assets",
-    "Route matching alerts"
+{
+  "name": "Vulfixx",
+  "tagline": "Self-hosted CVE tracking and alerts",
+  "features": ["Threat intel sync", "Asset matching", "Alert filters", "Email digests", "Webhooks, RSS", "Analyst views"],
+  "steps": [
+    ["Sync", "NVD, vendors"],
+    ["Enrich", "KEV, EPSS, OSV"],
+    ["Match", "assets, filters"],
+    ["Alert", "email, webhook"]
   ],
-  [
-    "CVE sources",
-    "Asset matching",
-    "Alert filters",
-    "Email digests",
-    "Webhooks and RSS",
-    "Analyst workspace"
-  ]
-]
+  "themes": {
+    "dark": {
+      "bg": "#10141a", "bg2": "#0c2a33", "card": "#1c2026", "line": "#424655",
+      "ink": "#dfe2eb", "muted": "#c2c6d7", "primary": "#00daf3", "accent": "#ffb778", "glow": 0.34
+    },
+    "light": {
+      "bg": "#f7fafb", "bg2": "#d3f1f5", "card": "#ffffff", "line": "#c5ccd6",
+      "ink": "#10141a", "muted": "#424655", "primary": "#007a8a", "accent": "#b35f00", "glow": 0.26
+    }
+  }
+}

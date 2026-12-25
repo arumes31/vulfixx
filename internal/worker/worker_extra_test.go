@@ -33,7 +33,6 @@ func TestWorker_EnrichmentRows_Comprehensive(t *testing.T) {
 		mock.ExpectExec("UPDATE cves SET vendor").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), 1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
-
 		w.processEnrichmentRows(context.Background(), cves, 1)
 
 		if err := mock.ExpectationsWereMet(); err != nil {
@@ -48,7 +47,6 @@ func TestWorker_EnrichmentRows_Comprehensive(t *testing.T) {
 
 		mock.ExpectExec("UPDATE cves SET vendor").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), 123).
 			WillReturnError(errors.New("update error"))
-
 
 		w.processEnrichmentRows(context.Background(), cves, 1)
 

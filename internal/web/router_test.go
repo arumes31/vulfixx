@@ -1,11 +1,17 @@
 package web
 
 import (
+	"bytes"
 	"cve-tracker/internal/config"
+	"cve-tracker/internal/db"
+	"log"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/pashagolub/pgxmock/v6"
 )
 
@@ -152,4 +158,70 @@ func TestRouter_CSPReportCSRFBypass(t *testing.T) {
 			t.Errorf("expected 400 Bad Request from CSPReportHandler, got %d", rr.Code)
 		}
 	})
+}
+
+func TestRoutes_LimitsRequestBody(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create pgxmock: %v", err)
+	}
+	defer mock.Close()
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+
+	handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
+	if err != nil {
+		t.Fatalf("failed to construct routes: %v", err)
+	}
+
+	for name, tt := range map[string]struct {
+		padding int
+		want    string
+	}{
+		"within limit": {1 << 10, "Invalid or expired token"}, // read and looked up
+		"over limit":   {maxRequestBody, "Missing token"},     // the form is never parsed
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			_ = form.WriteField("token", "x")
+			file, _ := form.CreateFormFile("f", "f")
+			_, _ = file.Write(make([]byte, tt.padding))
+			_ = form.Close()
+
+			req := httptest.NewRequest("POST", "/verify-email", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if !strings.Contains(rr.Body.String(), tt.want) {
+				t.Errorf("status %d, body %q, want %q", rr.Code, rr.Body.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestRoutes_AccessLogOmitsTokens(t *testing.T) {
+	var logged bytes.Buffer
+	oldLogger := middleware.DefaultLogger
+	middleware.DefaultLogger = middleware.RequestLogger(&middleware.DefaultLogFormatter{Logger: log.New(&logged, "", 0), NoColor: true})
+	defer func() { middleware.DefaultLogger = oldLogger }()
+
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create pgxmock: %v", err)
+	}
+	defer mock.Close()
+	handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
+	if err != nil {
+		t.Fatalf("failed to construct routes: %v", err)
+	}
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/feed?q=x&token=s3cret", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/healthz?q=kept", nil))
+
+	got := logged.String()
+	if strings.Contains(got, "s3cret") || !strings.Contains(got, "/feed ") || !strings.Contains(got, "/healthz?q=kept") {
+		t.Errorf("access log = %q, want the token removed and other queries kept", got)
+	}
 }

@@ -1,0 +1,55 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove passwords, tokens, webhook URLs, private host names and personal data before you submit.
+        Report vulnerabilities [privately](https://github.com/arumes31/vulfixx/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag or digest (`docker image ls --digests ghcr.io/arumes31/vulfixx`), or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation
+      options:
+        - docker-compose.ghcr.yml
+        - docker-compose.yml (built from source)
+        - docker run with external PostgreSQL and Redis
+        - Go toolchain
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: Operating system, architecture (amd64 or arm64) and, for display problems, the browser.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of `docker compose -f docker-compose.ghcr.yml logs --tail 100 app`.
+      render: text

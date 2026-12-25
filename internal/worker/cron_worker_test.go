@@ -20,7 +20,7 @@ func TestWorker_cronWorker_Coverage(t *testing.T) {
 
 		w := NewWorker(mock, nil, &EmailSenderMock{}, http.DefaultClient)
 
-		mock.ExpectQuery(`(?s)SELECT id, cve_id, description, configurations, "references" FROM cves.*enrichment_attempted_at < NOW\(\) - INTERVAL '7 days'.*ORDER BY enrichment_attempted_at ASC NULLS FIRST`).WillReturnRows(
+		mock.ExpectQuery(`(?s)SELECT id, cve_id, description, configurations, "references" FROM cves.*enrichment_attempted_at < NOW\(\) - INTERVAL '7 days'.*ORDER BY enrichment_attempted_at ASC NULLS FIRST, cvss_score DESC, cisa_kev DESC LIMIT 1000`).WillReturnRows(
 			pgxmock.NewRows([]string{"id", "cve_id", "description", "configurations", "references"}).
 				AddRow(1, "CVE-123", "test", []byte(`[]`), []string{}),
 		)

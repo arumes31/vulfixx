@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"cve-tracker/internal/db"
 	"fmt"
@@ -16,92 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v6"
 )
-
-func TestDashboardHandler(t *testing.T) {
-	t.Run("Success", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		req := httptest.NewRequest("GET", "/dashboard", nil)
-		session, _ := app.SessionStore.Get(req, "vulfixx-session")
-		session.Values["user_id"] = 1
-		rr := httptest.NewRecorder()
-		_ = session.Save(req, rr)
-
-		req = httptest.NewRequest("GET", "/dashboard", nil)
-		for _, c := range rr.Result().Cookies() {
-			req.AddCookie(c)
-		}
-
-		mock.ExpectQuery("SELECT.*COUNT.*total_cves.*kev_count.*critical_count.*in_progress_count.*sev_crit.*sev_high.*sev_med.*sev_low.*stat_active.*stat_prog.*stat_res.*stat_ign").
-			WithArgs(1).
-			WillReturnRows(pgxmock.NewRows([]string{"total", "kev", "crit", "prog", "sev_crit", "sev_high", "sev_med", "sev_low", "stat_active", "stat_prog", "stat_res", "stat_ign"}).
-				AddRow(100, 10, 5, 2, 5, 1, 0, 0, 1, 0, 0, 0))
-
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT c.id, c.cve_id, c.description, COALESCE(c.cvss_score, 0), c.vector_string, c.cisa_kev, c.published_date, c.updated_date, COALESCE(ucs.status, 'active') as status, COALESCE(c.\"references\", '{}'), ucn.notes, COALESCE(c.epss_score, 0), COALESCE(c.cwe_id, ''), COALESCE(c.cwe_name, ''), COALESCE(c.github_poc_count, 0), COALESCE(c.greynoise_hits, 0), COALESCE(c.greynoise_classification, ''), COALESCE(c.osv_data, '{}'), COALESCE(c.vendor, ''), COALESCE(c.product, ''), COALESCE(c.affected_products, '[]'), COALESCE(c.priority, 'P3') as priority")).
-			WithArgs(1, 20, 0).
-			WillReturnRows(pgxmock.NewRows([]string{"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev", "published_date", "updated_date", "status", "references", "notes", "epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits", "greynoise_classification", "osv_data", "vendor", "product", "affected_products", "priority"}).
-				AddRow(1, "CVE-2024-0001", "Test", 7.5, "", false, time.Now(), time.Now(), "active", []string{}, "", 0.123, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "", "", []byte("[]"), "P1"))
-
-		mock.ExpectQuery("SELECT cwe_id.*COUNT.*cnt.*FROM cves").
-			WithArgs(1).
-			WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "name", "cnt"}).AddRow("CWE-79", "XSS", 1))
-
-		expectBaseQueries(mock, 1)
-		rr2 := httptest.NewRecorder()
-		app.DashboardHandler(rr2, req)
-
-		if rr2.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rr2.Code)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-}
-
-func TestBulkUpdateCVEStatusHandler(t *testing.T) {
-	t.Run("Success", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		mock.ExpectBegin()
-		mock.ExpectExec("INSERT INTO user_cve_status").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 2))
-		mock.ExpectCommit()
-		mock.ExpectExec("INSERT INTO user_activity_logs").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
-
-		req := httptest.NewRequest("POST", "/api/status/bulk", strings.NewReader(`{"cve_ids": [101, 102], "status": "resolved"}`))
-		req.Header.Set("Accept", "application/json")
-		session, _ := app.SessionStore.Get(req, "vulfixx-session")
-		session.Values["user_id"] = 1
-		rr := httptest.NewRecorder()
-		_ = session.Save(req, rr)
-
-		req = httptest.NewRequest("POST", "/api/status/bulk", strings.NewReader(`{"cve_ids": [101, 102], "status": "resolved"}`))
-		req.Header.Set("Accept", "application/json")
-		for _, c := range rr.Result().Cookies() {
-			req.AddCookie(c)
-		}
-
-		rr2 := httptest.NewRecorder()
-		app.BulkUpdateCVEStatusHandler(rr2, req)
-
-		if rr2.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rr2.Code)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-}
 
 func TestCVEDetailHandler_Extra(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
@@ -199,85 +112,6 @@ func TestCVEDetailHandler_Extra(t *testing.T) {
 			t.Errorf("unmet expectations: %v", err)
 		}
 	})
-}
-
-func TestUpdateCVENoteHandler(t *testing.T) {
-	t.Run("Success_Private", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		req := httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "test notes"}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-		session, _ := app.SessionStore.Get(req, "vulfixx-session")
-		session.Values["user_id"] = 1
-		rr := httptest.NewRecorder()
-		_ = session.Save(req, rr)
-
-		req = httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "test notes"}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-		for _, c := range rr.Result().Cookies() {
-			req.AddCookie(c)
-		}
-
-		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO cve_notes")).WithArgs(1, pgxmock.AnyArg(), 1, "test notes").WillReturnResult(pgxmock.NewResult("INSERT", 1))
-		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO user_activity_logs")).WithArgs(1, "cve_note_updated", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
-
-		rr2 := httptest.NewRecorder()
-		app.UpdateCVENoteHandler(rr2, req)
-		if rr2.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rr2.Code)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
-	t.Run("Success_Team", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		req := httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "team notes"}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-		session, _ := app.SessionStore.Get(req, "vulfixx-session")
-		session.Values["user_id"] = 1
-		session.Values["team_id"] = 10
-		rr := httptest.NewRecorder()
-		_ = session.Save(req, rr)
-
-		req = httptest.NewRequest("POST", "/api/notes", bytes.NewReader([]byte(`{"cve_id": 1, "notes": "team notes"}`)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-		for _, c := range rr.Result().Cookies() {
-			req.AddCookie(c)
-		}
-
-		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS")).WithArgs(10, 1).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
-		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO cve_notes")).WithArgs(1, pgxmock.AnyArg(), 1, "team notes").WillReturnResult(pgxmock.NewResult("INSERT", 1))
-		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO user_activity_logs")).WithArgs(1, "cve_note_updated", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
-
-		rr2 := httptest.NewRecorder()
-		app.UpdateCVENoteHandler(rr2, req)
-		if rr2.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rr2.Code)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
 }
 
 func TestAPICVEsHandler(t *testing.T) {

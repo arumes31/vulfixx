@@ -49,20 +49,6 @@ func TestMockMailer_SendEmail(t *testing.T) {
 	}
 }
 
-func TestMockMailer(t *testing.T) {
-	mailer := &MockMailer{}
-	err := mailer.SendEmail("test@example.com", "Subject", "Body")
-	if err != nil {
-		t.Fatalf("SendEmail failed: %v", err)
-	}
-	if len(mailer.SentEmails) != 1 {
-		t.Errorf("expected 1 email, got %d", len(mailer.SentEmails))
-	}
-	if mailer.SentEmails[0].To != "test@example.com" {
-		t.Errorf("expected to test@example.com, got %s", mailer.SentEmails[0].To)
-	}
-}
-
 func TestSetupTestApp(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	if err != nil {

@@ -15,10 +15,22 @@ import (
 	"github.com/rs/cors"
 )
 
+// maxRequestBody caps every request body; handlers may set a lower limit.
+const maxRequestBody = 1 << 20
+
 // Routes initializes the application router and middlewares.
 func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	// The access log prints RequestURI: keep the tokens of feed URLs and emailed links out of it.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Has("token") {
+				r.RequestURI = r.URL.EscapedPath()
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	// Deliberately NOT middleware.RealIP. It rewrites r.RemoteAddr from X-Forwarded-For
 	// with no trusted-proxy check at all, which is why chi deprecated it. Running it
 	// ahead of ProxyMiddleware fully defeated that middleware: ProxyMiddleware decides
@@ -29,6 +41,9 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	// activity logs. ProxyMiddleware below does the same job with the trust check intact.
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	// No route takes uploads. Without a cap, r.FormValue spools an oversized multipart
+	// body to temp files that net/http does not remove for a request copied by WithContext.
+	r.Use(middleware.RequestSize(maxRequestBody))
 	r.Use(app.ProxyMiddleware)
 	r.Use(app.SecurityHeadersMiddleware)
 	// Every request gets 60s, except the activity stream, which stays open.

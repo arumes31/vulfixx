@@ -79,7 +79,8 @@ func (a *App) ProxyMiddleware(next http.Handler) http.Handler {
 
 		// Only parse X-Forwarded-For / X-Real-IP if not using CF header and is trusted proxy
 		if clientIP == host && isTrustedProxy(host) {
-			if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			// Some proxies (HAProxy) add their own header line after the client's: read them all.
+			if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
 				ips := strings.Split(xff, ",")
 
 				parsedIP := ""

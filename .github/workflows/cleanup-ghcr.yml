@@ -21,9 +21,9 @@ jobs:
       packages: write
     steps:
       - name: Prune only old unreferenced untagged manifests
-        # v3.1 preserves platform/SBOM/provenance children of retained OCI indexes.
+        # This version preserves platform/SBOM/provenance children of retained OCI indexes.
         # Tagged versions and commit tags remain available for rollback.
-        uses: docker://ghcr.io/snok/container-retention-policy@sha256:884037f146d6ef574b61fbcc59bef490f887322e6b9dc2eefcf364cb4e9b4112
+        uses: docker://ghcr.io/snok/container-retention-policy@sha256:884037f146d6ef574b61fbcc59bef490f887322e6b9dc2eefcf364cb4e9b4112 # v3.1.0
         with:
           args: >-
             --account=user
@@ -50,7 +50,7 @@ jobs:
         run: |
           echo "--- Processing Workflow Runs ---"
           # Fetch up to 500 runs
-          RUNS_JSON=$(gh run list --repo $GITHUB_REPOSITORY --limit 500 --json databaseId,createdAt,status,conclusion)
+          RUNS_JSON=$(gh run list --repo "$GITHUB_REPOSITORY" --limit 500 --json databaseId,createdAt,status,conclusion)
           
           # Filter and select IDs to delete:
           # 1. Filter only "completed" runs
@@ -70,7 +70,7 @@ jobs:
               echo "Targeting workflow run ID: $RUN_ID"
               if [ "$DRY_RUN" == "false" ]; then
                 echo "Deleting workflow run $RUN_ID..."
-                gh run delete --repo $GITHUB_REPOSITORY "$RUN_ID"
+                gh run delete --repo "$GITHUB_REPOSITORY" "$RUN_ID"
               else
                 echo "[DRY RUN] Would delete workflow run $RUN_ID"
               fi

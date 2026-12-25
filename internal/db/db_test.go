@@ -226,6 +226,11 @@ func TestInitDB_Replica(t *testing.T) {
 		}
 		defer func() { migrateFunc = oldMigrateFunc }()
 
+		// The mock answers one ping only, so the replica ping uses up every retry.
+		oldRetryDelay := dbRetryDelay
+		dbRetryDelay = 1 * time.Millisecond
+		defer func() { dbRetryDelay = oldRetryDelay }()
+
 		err = InitDB()
 		if err != nil {
 			t.Errorf("expected InitDB to succeed, got %v", err)

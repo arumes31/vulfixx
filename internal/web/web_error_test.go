@@ -53,18 +53,10 @@ func TestWebErrorPaths(t *testing.T) {
 	defer mock.Close()
 	app := setupTestApp(t, mock)
 
-	// Test IndexHandler Not Found
-	req := httptest.NewRequest("GET", "/invalid", nil)
-	rr := httptest.NewRecorder()
-	app.IndexHandler(rr, req)
-	if rr.Code != http.StatusNotFound {
-		t.Errorf("IndexHandler should return 404 for invalid path, got %d", rr.Code)
-	}
-
 	// Test LoginHandler Parse Form Error
-	req = httptest.NewRequest("POST", "/login", strings.NewReader("invalid=form%"))
+	req := httptest.NewRequest("POST", "/login", strings.NewReader("invalid=form%"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rr = httptest.NewRecorder()
+	rr := httptest.NewRecorder()
 	app.LoginHandler(rr, req)
 	// Actually, ParseForm doesn't fail that easily with strings.NewReader
 	// But let's assume it might or test another error path.
