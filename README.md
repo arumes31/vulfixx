@@ -203,12 +203,12 @@ Compose reads these variables from `.env`. The quick start already sets every re
 | `SMTP_PASS` | none | Yes | SMTP password. Must not be empty, even without mail. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_MAILFROM` | example values | For mail | Your mail server and the sender address. |
 | `BASE_URL` | `http://localhost:8080` | In production | Public address, used for links in mails and feeds. |
-| `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges of your proxy. |
+| `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges of your proxy. Never include clients: they could fake their address. |
 | `SECURE_COOKIE` | `true` | No | Set `false` only for a local test over plain HTTP. |
 | `NVD_API_KEY` | none | No | Raises the NVD limit from 5 to 50 requests per 30 seconds. |
 | `LLM_PROVIDER` | `ollama` | No | Provider chain such as `gemini,mistral`. `none` turns it off. Cloud providers receive the CVE text. |
 
-The app refuses to start with a placeholder from [.env.example](.env.example). The guide lists [every variable](guide/README.md#ref-configuration).
+The app refuses to start with most placeholders from [.env.example](.env.example); it does not detect the example `CSRF_KEY` and `SMTP_PASS`. The guide lists [every variable](guide/README.md#ref-configuration).
 
 ## Documentation
 

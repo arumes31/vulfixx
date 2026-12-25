@@ -250,7 +250,7 @@ The application is configured via environment variables, which Docker Compose re
 | `PORT` | `8080` | No | Port the server listens on |
 | `BASE_URL` | `http://localhost:8080` | In production | Public address, used for links in mails, feeds and pages |
 | `SECURE_COOKIE` | `true` | No | `false` allows cookies over plain HTTP. Local tests only |
-| `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges whose forwarding headers are trusted |
+| `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges whose forwarding headers are trusted. List only your proxy: a client inside a trusted range can fake its address |
 | `ENABLE_CLOUDFLARE_PROXY` | `false` | No | `true` reads the client address from `CF-Connecting-IP` when the request comes from a trusted proxy |
 | `ALLOWED_ORIGINS` | localhost and `BASE_URL` | No | Comma-separated CORS origins |
 | `SENTRY_DSN` | none | No | Sends errors to Sentry |
