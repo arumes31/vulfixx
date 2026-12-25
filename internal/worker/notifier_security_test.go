@@ -30,7 +30,7 @@ func TestNotifier_Security(t *testing.T) {
 			defer ts.Close()
 			w := &Worker{webhookTransport: ts.Client().Transport, WebhookSecret: "test_secret"}
 			cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
-			success, msg := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset", "test@example.com")
+			success, msg := w.sendGenericWebhook(context.Background(), 7, ts.URL, cve, "Asset", "test@example.com")
 			if success || !strings.HasPrefix(msg, "redirect blocked") || primary.Load() != 1 || redirected.Load() != 0 {
 				t.Fatalf("redirect delivery = success %v, message %q, first %d, redirected %d", success, msg, primary.Load(), redirected.Load())
 			}
@@ -46,7 +46,7 @@ func TestNotifier_RequestErrorsDoNotLeakWebhookURL(t *testing.T) {
 	secretURL := "https://hooks.example.com:8443/services/T000/B000/SUPERSECRET"
 
 	_, slackErr := w.postJSON(context.Background(), secretURL, map[string]string{"text": "x"})
-	_, hookErr := w.sendGenericWebhook(context.Background(), secretURL, cve, "", "")
+	_, hookErr := w.sendGenericWebhook(context.Background(), 7, secretURL, cve, "", "")
 	for _, msg := range []string{slackErr, hookErr} {
 		if msg == "" {
 			t.Fatal("expected an error message")

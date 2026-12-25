@@ -174,29 +174,20 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 		csrfMiddleware(r).ServeHTTP(w, req)
 	})
 
-	// Configure strict CORS policies (Item 7)
-	var allowedOrigins []string
-	allowedOriginsStr := os.Getenv("ALLOWED_ORIGINS")
-	if allowedOriginsStr != "" {
-		for _, s := range strings.Split(allowedOriginsStr, ",") {
-			allowedOrigins = append(allowedOrigins, strings.TrimSpace(s))
+	// The own pages need no CORS headers, so other origins get access only when they are listed.
+	if allowed := os.Getenv("ALLOWED_ORIGINS"); allowed != "" {
+		origins := strings.Split(allowed, ",")
+		for i := range origins {
+			origins[i] = strings.TrimSpace(origins[i])
 		}
-	} else {
-		allowedOrigins = []string{"http://localhost:8080", "http://127.0.0.1:8080"}
-		baseURL := os.Getenv("BASE_URL")
-		if baseURL != "" {
-			allowedOrigins = append(allowedOrigins, strings.TrimSpace(baseURL))
-		}
+		handler = cors.New(cors.Options{
+			AllowedOrigins:   origins,
+			AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+			AllowedHeaders:   []string{"Content-Type", "Authorization", "X-CSRF-Token"},
+			AllowCredentials: true,
+			Debug:            os.Getenv("APP_ENV") == "development",
+		}).Handler(handler)
 	}
-
-	corsMiddleware := cors.New(cors.Options{
-		AllowedOrigins:   allowedOrigins,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Content-Type", "Authorization", "X-CSRF-Token"},
-		AllowCredentials: true,
-		Debug:            os.Getenv("APP_ENV") == "development",
-	})
-	handler = corsMiddleware.Handler(handler)
 
 	if cfg.SentryDSN != "" {
 		sentryHandler := sentryhttp.New(sentryhttp.Options{

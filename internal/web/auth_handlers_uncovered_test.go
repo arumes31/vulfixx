@@ -121,6 +121,34 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 	}
 }
 
+// The address may have been verified by a parallel registration: the rollback after a
+// failed mail must leave such an account alone.
+func TestRegisterHandler_RollbackKeepsVerifiedAccounts(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	app.AsynqClient = nil // the mail cannot be queued
+	mock.ExpectExec("INSERT INTO users").
+		WithArgs("new@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	mock.ExpectExec("DELETE FROM users WHERE email = \\$1 AND is_email_verified = FALSE").
+		WithArgs("new@example.com").WillReturnResult(pgxmock.NewResult("DELETE", 1))
+
+	form := url.Values{"email": {"new@example.com"}, "password": {"password123"}, "password_confirm": {"password123"}, "captcha": {"10"}}
+	req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	session, _ := app.SessionStore.Get(req, "vulfixx-session")
+	session.Values["captcha_answer"] = 10
+	session.Values["captcha_id"], _ = newCaptchaID()
+	app.RegisterHandler(httptest.NewRecorder(), req)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 // A taken email must get the same response as a new account (no enumeration),
 // while a genuine database failure must not pretend to succeed.
 func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
@@ -146,7 +174,7 @@ func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
 			app := setupTestApp(t, mock)
 
 			mock.ExpectExec("INSERT INTO users").
-				WithArgs("taken@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+				WithArgs("taken@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 				WillReturnError(tc.dbErr)
 
 			form := url.Values{"email": {"Taken@Example.com"}, "password": {"password123"}, "password_confirm": {"password123"}, "captcha": {"10"}}

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"errors"
 	"testing"
 
@@ -168,7 +169,7 @@ func TestVerifyEmailDBFail(t *testing.T) {
 	defer mock.Close()
 	ctx := context.Background()
 
-	mock.ExpectQuery("SELECT password_hash FROM users").WithArgs("token").WillReturnError(errors.New("db fail"))
+	mock.ExpectQuery("SELECT password_hash FROM users").WithArgs(security.HashToken("token")).WillReturnError(errors.New("db fail"))
 	err = VerifyEmail(ctx, "token", "password")
 	if err == nil || err.Error() != "db fail" {
 		t.Errorf("expected db fail, got %v", err)

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -34,7 +35,7 @@ func TestEmailChangeFlow_Coverage(t *testing.T) {
 	t.Run("ConfirmEmailChange_InvalidToken", func(t *testing.T) {
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT user_id, new_email").
-			WithArgs("invalid").
+			WithArgs(security.HashToken("invalid")).
 			WillReturnError(pgx.ErrNoRows)
 		mock.ExpectRollback()
 
@@ -53,9 +54,9 @@ func TestEmailChangeFlow_Coverage(t *testing.T) {
 		// 1. Confirm old token
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT user_id, new_email, old_email_confirmed, new_email_confirmed, old_email_token, new_email_token").
-			WithArgs(oldTok).
+			WithArgs(security.HashToken(oldTok)).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, newEmail, false, false, oldTok, newTok))
+				AddRow(1, newEmail, false, false, security.HashToken(oldTok), security.HashToken(newTok)))
 		mock.ExpectExec("UPDATE email_change_requests SET old_email_confirmed = TRUE").
 			WithArgs(userID).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -69,9 +70,9 @@ func TestEmailChangeFlow_Coverage(t *testing.T) {
 		// 2. Confirm new token
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT user_id, new_email, old_email_confirmed, new_email_confirmed, old_email_token, new_email_token").
-			WithArgs(newTok).
+			WithArgs(security.HashToken(newTok)).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, newEmail, true, false, oldTok, newTok))
+				AddRow(1, newEmail, true, false, security.HashToken(oldTok), security.HashToken(newTok)))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").
 			WithArgs(userID).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))

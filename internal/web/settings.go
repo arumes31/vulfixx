@@ -44,16 +44,17 @@ func (a *App) SettingsHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// renderSettings renders the settings page and adds the user's RSS feed URL,
-// which every result and error render of the page shows.
+// renderSettings renders the settings page and adds the user's RSS feed URL and
+// webhook key, which every result and error render of the page shows.
 func (a *App) renderSettings(w http.ResponseWriter, r *http.Request, userID int, data map[string]interface{}) {
 	var feedToken string
 	if err := a.Pool.QueryRow(r.Context(), "SELECT COALESCE(rss_feed_token, '') FROM users WHERE id = $1", userID).Scan(&feedToken); err != nil {
 		log.Printf("Error loading feed token: %v", err)
 	}
-	if feedToken != "" {
+	if feedToken = security.OpenSecret(feedToken); feedToken != "" {
 		data["FeedURL"] = strings.TrimRight(config.AppConfig.BaseURL, "/") + "/feed?token=" + url.QueryEscape(feedToken)
 	}
+	data["WebhookKey"] = security.WebhookKey(config.AppConfig.WebhookSecret, userID)
 	a.RenderTemplate(w, r, "settings.html", data)
 }
 
@@ -69,7 +70,7 @@ func (a *App) RegenerateFeedTokenHandler(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	if _, err := a.Pool.Exec(r.Context(), "UPDATE users SET rss_feed_token = $1 WHERE id = $2", token, userID); err != nil {
+	if _, err := a.Pool.Exec(r.Context(), "UPDATE users SET rss_feed_token = $1, rss_feed_token_hash = $2 WHERE id = $3", security.SealSecret(token), security.HashToken(token), userID); err != nil {
 		log.Printf("Error regenerating feed token: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return

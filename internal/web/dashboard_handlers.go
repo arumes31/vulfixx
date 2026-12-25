@@ -614,13 +614,17 @@ func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
 	// Fetch user assets if logged in for automatic matching
 	var userAssets []map[string]interface{}
 	if userID, ok := a.GetActiveUserID(r); ok {
+		// This page is public, so AuthMiddleware has not checked the second factor.
+		session, _ := a.SessionStore.Get(r, "vulfixx-session")
+		totpVerified, _ := session.Values["totp_verified"].(bool)
 		rows, err := a.Pool.Query(r.Context(), `
 			SELECT a.name, COALESCE(array_agg(ak.keyword) FILTER (WHERE ak.keyword IS NOT NULL), '{}')
 			FROM assets a
 			LEFT JOIN asset_keywords ak ON a.id = ak.asset_id
-			WHERE (a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
+			WHERE ((a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1))
+			  AND ($2 OR EXISTS (SELECT 1 FROM users WHERE id = $1 AND NOT is_totp_enabled))
 			GROUP BY a.id, a.name
-		`, userID)
+		`, userID, totpVerified)
 		if err == nil {
 			defer rows.Close()
 			for rows.Next() {

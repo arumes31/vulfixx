@@ -65,6 +65,7 @@ Create `.env` with fresh random keys. An existing file stays untouched:
 ```sh
 test -e .env || cat > .env <<EOF
 DB_PASSWORD=$(openssl rand -hex 32)
+REDIS_PASSWORD=$(openssl rand -hex 32)
 ENCRYPTION_KEY=$(openssl rand -hex 32)
 SESSION_KEY=$(openssl rand -hex 32)
 CSRF_KEY=$(openssl rand -hex 32)
@@ -89,7 +90,7 @@ Then sign in at <http://localhost:8080>:
 2. Add `ADMIN_TOTP_SECRET` to an authenticator app as a time-based key. You need its code after the password.
 3. Create a monitor under Subscriptions. The first NVD sync fills the dashboard in the background.
 
-Keep a copy of `.env`: without `ENCRYPTION_KEY`, the stored TOTP secrets and webhook URLs are lost. To send mail, set the `SMTP_*` variables and run the last command again.
+Keep a copy of `.env`: without `ENCRYPTION_KEY`, the stored TOTP secrets and webhook URLs are lost. Keep it apart from the database backups, because both together reveal these secrets. To send mail, set the `SMTP_*` variables and run the last command again.
 
 ## Installation
 
@@ -112,7 +113,7 @@ services:
 
 The quick start runs it without Ollama. To add the local LLM, remove `LLM_PROVIDER=none` from `.env` and run `docker compose -f docker-compose.ghcr.yml up -d`.
 
-**With your own PostgreSQL and Redis**, reuse the `.env` from the quick start. Set `DB_PASSWORD` to the password of your database user and run only the app:
+**With your own PostgreSQL and Redis**, reuse the `.env` from the quick start. Set `DB_PASSWORD` to the password of your database user and `REDIS_PASSWORD` to the one of your Redis (remove the line if it has none), and run only the app:
 
 ```sh
 docker run -d --name vulfixx --restart unless-stopped \
@@ -122,13 +123,13 @@ docker run -d --name vulfixx --restart unless-stopped \
   -e REDIS_URL=redis.internal:6379 ghcr.io/arumes31/vulfixx:latest
 ```
 
-The database user must be allowed to create the `pg_trgm` extension. Do not pass a copy of `.env.example`: `--env-file` keeps its comments as part of the values.
+If PostgreSQL runs on another machine, add `-e DB_SSLMODE=verify-full`, or `require` when its certificate cannot be checked. The default `prefer` falls back to an unencrypted connection. The database user must be allowed to create the `pg_trgm` extension. Do not pass a copy of `.env.example`: `--env-file` keeps its comments as part of the values.
 
 | Tag | Content |
 | --- | --- |
 | `latest`, `edge` | The current `main` branch. The Compose file uses `latest`. |
 | `X.Y.Z`, `X.Y` | A release. These tags start with the first release. |
-| `sha-<short>` | One commit. Use it to pin a version or to roll back. |
+| `sha-<short>` | One commit. Set `VULFIXX_TAG=sha-<short>` in `.env` to pin a version or to roll back. |
 
 Images are built for `linux/amd64` and `linux/arm64`. `docker buildx imagetools inspect ghcr.io/arumes31/vulfixx:latest` shows the current digest if you want to pin it.
 
@@ -141,6 +142,8 @@ docker compose -f docker-compose.ghcr.yml exec -T db \
   && docker compose -f docker-compose.ghcr.yml pull \
   && docker compose -f docker-compose.ghcr.yml up -d
 ```
+
+The backup does not contain `.env`. A restore needs the same `ENCRYPTION_KEY`.
 
 <details>
 <summary>Before a PostgreSQL major upgrade or a rollback</summary>
@@ -198,7 +201,7 @@ Compose reads these variables from `.env`. The quick start already sets every re
 | `DB_PASSWORD` | none | Yes | PostgreSQL password. |
 | `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Do not change it later. |
 | `SESSION_KEY`, `CSRF_KEY` | none | Yes | 32 bytes each: 64 hex characters, base64 of 32 bytes, or 32 plain characters. |
-| `WEBHOOK_SECRET` | none | Yes | Signs outgoing webhooks (HMAC-SHA256). |
+| `WEBHOOK_SECRET` | none | Yes | The signing key of each user for outgoing webhooks is derived from it. |
 | `ADMIN_EMAIL` | none | Yes | Login of the first administrator. |
 | `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Used when that account is created. The TOTP secret is base32. |
 | `SMTP_PASS` | none | Yes | SMTP password. Must not be empty, even without mail. |

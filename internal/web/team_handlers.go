@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"cve-tracker/internal/models"
+	"cve-tracker/internal/security"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -63,7 +64,7 @@ func (a *App) TeamsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		// Only owners decide who gets in, so only they see the code.
 		if role == "owner" {
-			team["InviteCode"] = t.InviteCode
+			team["InviteCode"] = security.OpenSecret(t.InviteCode)
 			owned[t.ID] = team
 		}
 		teams = append(teams, team)
@@ -161,9 +162,9 @@ func (a *App) changeTeamAccess(w http.ResponseWriter, r *http.Request, removeID 
 	// The new code comes first: it locks the team row, so a join with the old code either
 	// finished before (and its row is deleted below) or no longer finds the team.
 	res, err := tx.Exec(ctx, `
-		UPDATE teams SET invite_code = $1
-		WHERE id = $2 AND EXISTS (SELECT 1 FROM team_members WHERE team_id = $2 AND user_id = $3 AND role = 'owner')
-	`, inviteCode, teamID, userID)
+		UPDATE teams SET invite_code = $1, invite_code_hash = $2
+		WHERE id = $3 AND EXISTS (SELECT 1 FROM team_members WHERE team_id = $3 AND user_id = $4 AND role = 'owner')
+	`, security.SealSecret(inviteCode), security.HashToken(inviteCode), teamID, userID)
 	if err != nil {
 		log.Printf("changeTeamAccess: %v", err)
 		a.SendResponse(w, r, false, "", "", "Internal server error")
@@ -250,7 +251,7 @@ func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var teamID int
-	err = tx.QueryRow(r.Context(), "INSERT INTO teams (name, invite_code) VALUES ($1, $2) RETURNING id", name, inviteCode).Scan(&teamID)
+	err = tx.QueryRow(r.Context(), "INSERT INTO teams (name, invite_code, invite_code_hash) VALUES ($1, $2, $3) RETURNING id", name, security.SealSecret(inviteCode), security.HashToken(inviteCode)).Scan(&teamID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -302,7 +303,7 @@ func (a *App) JoinTeamHandler(w http.ResponseWriter, r *http.Request) {
 
 	// The share lock keeps the code from being replaced until this join is committed.
 	var teamID int
-	err = tx.QueryRow(r.Context(), "SELECT id FROM teams WHERE invite_code = $1 FOR SHARE", inviteCode).Scan(&teamID)
+	err = tx.QueryRow(r.Context(), "SELECT id FROM teams WHERE invite_code_hash = $1 FOR SHARE", security.HashToken(inviteCode)).Scan(&teamID)
 	if err != nil {
 		a.SendResponse(w, r, false, "", "", "Invalid invite code")
 		return

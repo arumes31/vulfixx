@@ -3,13 +3,16 @@ package security
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -132,4 +135,25 @@ func OpenSecret(stored string) string {
 		return ""
 	}
 	return plain
+}
+
+// HashToken is the stored form of a token that is looked up by value (emailed links,
+// feed URLs, invite codes). They are random, so they need neither a salt nor a slow hash.
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// WebhookKey derives the key that signs one user's webhooks from WEBHOOK_SECRET, so
+// nobody can forge messages to another user. It returns "" without a secret.
+func WebhookKey(secret string, userID int) string {
+	if secret == "" {
+		return ""
+	}
+	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "vulfixx webhook user "+strconv.Itoa(userID), sha256.Size)
+	if err != nil {
+		slog.Error("Failed to derive webhook key", "error", err)
+		return ""
+	}
+	return hex.EncodeToString(key)
 }
