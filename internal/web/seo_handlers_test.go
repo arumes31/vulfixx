@@ -55,6 +55,29 @@ func TestSitemapHandler_Caching(t *testing.T) {
 	}
 }
 
+func TestSitemapHandler_FailedQueryIsNotCached(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	rows := func() *pgxmock.Rows {
+		return pgxmock.NewRows([]string{"cve_id", "updated_at"}).AddRow("CVE-2023-0001", time.Now()).AddRow("CVE-2023-0002", time.Now())
+	}
+	mock.ExpectQuery("SELECT cve_id, updated_at").WillReturnRows(rows().RowError(1, errors.New("statement timeout")))
+	mock.ExpectQuery("SELECT cve_id, updated_at").WillReturnRows(rows())
+	app.SitemapHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/sitemap.xml", nil))
+	rr := httptest.NewRecorder()
+	app.SitemapHandler(rr, httptest.NewRequest("GET", "/sitemap.xml", nil))
+	if !strings.Contains(rr.Body.String(), "CVE-2023-0002") {
+		t.Error("the incomplete sitemap was cached")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestSitemapHandler_DatabaseError(t *testing.T) {
 	mock, err := db.SetupTestDB()
 	if err != nil {

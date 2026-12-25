@@ -53,9 +53,9 @@ func TestLogin_PerAccountLockout(t *testing.T) {
 		t.Fatalf("failed to create mock pool: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 	app := setupTestApp(t, mock)
 
 	// The account budget is shared across all client addresses and keyed by the
@@ -80,9 +80,9 @@ func TestLogin_KnownDeviceSkipsAccountLockout(t *testing.T) {
 		t.Fatalf("failed to create mock pool: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 	app := setupTestApp(t, mock)
 	ctx := context.Background()
 	app.Redis.Set(ctx, loginAccountFailureKey("victim@example.com"), loginAccountMaxFailures, time.Minute)
@@ -122,9 +122,9 @@ func TestLogin_FailureIncrementsIPAndAccountCounters(t *testing.T) {
 		t.Fatalf("failed to create mock pool: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 	app := setupTestApp(t, mock)
 
 	mock.ExpectQuery("SELECT id, email, password_hash").
@@ -298,9 +298,9 @@ func TestLogin_InFlightAttemptCountsAgainstLimit(t *testing.T) {
 		t.Fatalf("failed to create mock pool: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 	app := setupTestApp(t, mock)
 	ctx := context.Background()
 	ipKey := loginIPFailureKey("192.0.2.1")
@@ -346,9 +346,9 @@ func TestLogin_SuccessRefundsIPAttempt(t *testing.T) {
 		t.Fatalf("failed to create mock pool: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 	app := setupTestApp(t, mock)
 	ctx := context.Background()
 
@@ -421,9 +421,9 @@ func TestSettingsPasswordCheck_RespectsAccountLockout(t *testing.T) {
 			}
 			defer mock.Close()
 			mock.MatchExpectationsInOrder(false)
-			oldPool := db.Pool
-			db.Pool = mock
-			defer func() { db.Pool = oldPool }()
+			oldPool := db.WebPool
+			db.WebPool = mock
+			defer func() { db.WebPool = oldPool }()
 			app := setupTestApp(t, mock)
 			app.Redis.Set(context.Background(), loginAccountFailureKey("user@example.com"), loginAccountMaxFailures, time.Minute)
 

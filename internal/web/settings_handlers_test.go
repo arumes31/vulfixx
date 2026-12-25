@@ -70,9 +70,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -130,9 +130,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -208,9 +208,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		userID := 1
@@ -253,9 +253,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		userID := 1
@@ -301,9 +301,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -360,9 +360,9 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		userID := 1
@@ -495,9 +495,9 @@ func TestChangeEmailHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		userID := 1
@@ -541,9 +541,9 @@ func TestChangeEmailHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		mr, err := miniredis.Run()
 		if err != nil {
@@ -613,9 +613,9 @@ func TestChangeEmailHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		mr, _ := miniredis.Run()
 		defer mr.Close()
@@ -696,9 +696,9 @@ func TestChangeEmailHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 		userID := 1

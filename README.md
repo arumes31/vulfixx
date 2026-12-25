@@ -143,7 +143,7 @@ docker compose -f docker-compose.ghcr.yml exec -T db \
   && docker compose -f docker-compose.ghcr.yml up -d
 ```
 
-The backup does not contain `.env`. A restore needs the same `ENCRYPTION_KEY`.
+The backup does not contain `.env`. A restore needs the same `ENCRYPTION_KEY`. After a rollback to an image from before 26 December 2026, feed URLs, invite codes and open email links do not work until you update again.
 
 <details>
 <summary>Before a PostgreSQL major upgrade or a rollback</summary>

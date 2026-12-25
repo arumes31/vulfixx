@@ -155,8 +155,8 @@ func TestExportCVEsHandler(t *testing.T) {
 		rr := httptest.NewRecorder()
 		app.ExportCVEsHandler(rr, req)
 
-		if rr.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rr.Code)
+		if rr.Code != http.StatusInternalServerError || strings.Contains(rr.Body.String(), "CVE-2023-0001") {
+			t.Errorf("status = %d, body = %q; want an error and no partial export", rr.Code, rr.Body.String())
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)

@@ -353,13 +353,13 @@ Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 
 What the application does to protect a deployment:
 
-- **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets, webhook addresses, feed tokens and team invite codes encrypted at rest, emailed tokens stored as hashes only, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
+- **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets, webhook addresses, feed tokens and team invite codes encrypted at rest, emailed tokens stored in the database as hashes only, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
 - **Sessions**: server-side in Redis, `HttpOnly`, `Secure`, `SameSite=Lax` cookies, at most three concurrent sessions per user. A session ends at the latest 30 days after the login. A revoked session cannot be restored by a request that was still running.
 - **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a Content Security Policy without inline scripts or styles (scripts of a page carry a nonce), HSTS and the other standard security headers.
 - **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them. Verifying an address also needs the password of the registration, because anyone can register an address that is not theirs.
 - **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are signed with a key per user (`X-Vulfixx-Signature`).
 - **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. The Compose files do not publish PostgreSQL or Redis on the host, and the Ollama container cannot reach them.
-- **Database**: statements of web requests end after 30 seconds and use their own connection pool (up to 15 connections, next to 25 for the background jobs).
+- **Database**: statements of web requests end after 30 seconds and use their own connection pool (up to 15 connections, next to 25 for the background jobs). Behind PgBouncer, use session pooling: the limit is set once for each connection.
 - **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it. A team that loses its last owner gets its longest-standing member as owner. Digests go to the address the account has when they are sent.
 
 <a id="ref-audit-history"></a>

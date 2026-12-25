@@ -209,7 +209,7 @@ func TestCVEDetailHandler_LoggedIn(t *testing.T) {
 			WHERE ((a.user_id = $1 AND a.team_id IS NULL) OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1))
 			  AND ($2 OR EXISTS (SELECT 1 FROM users WHERE id = $1 AND NOT is_totp_enabled))
 			GROUP BY a.id, a.name`)).
-			WithArgs(userID, false).
+			WithArgs(userID, true).
 			WillReturnRows(pgxmock.NewRows([]string{"name", "keywords"}).
 				AddRow("Asset1", []string{"key1", "key2"}))
 
@@ -218,6 +218,8 @@ func TestCVEDetailHandler_LoggedIn(t *testing.T) {
 
 		req, _ := http.NewRequest("GET", "/cve/"+cveID, nil)
 		setSessionUser(t, app, req, userID, false)
+		session, _ := app.SessionStore.Get(req, "vulfixx-session")
+		session.Values["totp_verified"] = true
 
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", cveID)

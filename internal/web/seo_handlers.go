@@ -81,7 +81,7 @@ func (a *App) SitemapHandler(w http.ResponseWriter, r *http.Request) {
 				buf.WriteString("</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n  </url>\n")
 			}
 		}
-		if err := rows.Err(); err != nil {
+		if err = rows.Err(); err != nil {
 			log.Printf("Sitemap rows error: %v", err)
 		}
 	}
@@ -89,8 +89,8 @@ func (a *App) SitemapHandler(w http.ResponseWriter, r *http.Request) {
 	buf.WriteString("</urlset>\n")
 	res := buf.Bytes()
 
-	// Store in Redis cache for 24 hours
-	if a.Redis != nil {
+	// Store a complete sitemap in the Redis cache for 24 hours
+	if a.Redis != nil && err == nil {
 		if err := a.Redis.Set(ctx, cacheKey, res, 24*time.Hour).Err(); err != nil {
 			log.Printf("Sitemap cache set error: %v", err)
 		}

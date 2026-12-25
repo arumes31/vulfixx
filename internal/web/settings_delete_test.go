@@ -113,9 +113,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -155,9 +155,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -198,9 +198,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -254,9 +254,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -299,9 +299,9 @@ func TestDeleteAccountHandler(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 

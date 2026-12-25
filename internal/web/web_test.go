@@ -37,7 +37,7 @@ func TestWebEndpointsCoverage(t *testing.T) {
 		t.Fatalf("failed to setup mock db: %v", err)
 	}
 	defer mock.Close()
-	db.Pool = mock
+	db.WebPool = mock
 
 	ts, _, client := setupTestServer(t, mock)
 	t.Cleanup(ts.Close)

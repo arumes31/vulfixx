@@ -114,6 +114,7 @@ func TestTeamsHandler(t *testing.T) {
 }
 
 func TestCreateTeamHandler(t *testing.T) {
+	t.Setenv("ENCRYPTION_KEY", "test-key")
 	tests := []struct {
 		name           string
 		method         string
@@ -144,13 +145,14 @@ func TestCreateTeamHandler(t *testing.T) {
 			form:   url.Values{"name": {"New Team"}},
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
+				code := &storedToken{}
 				mock.ExpectBegin()
 				mock.ExpectExec("SELECT 1 FROM users WHERE id = \\$1 FOR UPDATE").WithArgs(1).
 					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("New Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
+					WithArgs("New Team", code, code).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(1, 1).
@@ -790,12 +792,49 @@ func TestSwitchTeamHandler(t *testing.T) {
 	}
 }
 
+// storedToken matches the sealed value and then the hash of the same token. The lookup
+// works only if both belong together.
+type storedToken struct{ token string }
+
+func (s *storedToken) Match(v interface{}) bool {
+	str, _ := v.(string)
+	if s.token == "" {
+		s.token = security.OpenSecret(str)
+		return security.IsSealed(str) && s.token != ""
+	}
+	return str == security.HashToken(s.token)
+}
+
+func TestRegenerateFeedToken(t *testing.T) {
+	t.Setenv("ENCRYPTION_KEY", "test-key")
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	feed := &storedToken{}
+	mock.ExpectExec("UPDATE users SET rss_feed_token = \\$1, rss_feed_token_hash = \\$2 WHERE id = \\$3").
+		WithArgs(feed, feed, 1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectExec("INSERT INTO user_activity_logs").
+		WithArgs(1, "settings", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	req := httptest.NewRequest("POST", "/settings/feed", nil)
+	setSessionUser(t, app, req, 1, false)
+	app.RegenerateFeedTokenHandler(httptest.NewRecorder(), req)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestChangeTeamAccess(t *testing.T) {
+	t.Setenv("ENCRYPTION_KEY", "test-key")
 	const rotate, remove = "/teams/invite/rotate", "/teams/members/remove"
 	expectRotate := func(mock pgxmock.PgxPoolIface, rows int64) {
+		code := &storedToken{}
 		mock.ExpectBegin()
 		mock.ExpectExec("UPDATE teams SET invite_code = \\$1, invite_code_hash = \\$2 WHERE id = \\$3 AND EXISTS .* role = 'owner'").
-			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), 7, 1).WillReturnResult(pgxmock.NewResult("UPDATE", rows))
+			WithArgs(code, code, 7, 1).WillReturnResult(pgxmock.NewResult("UPDATE", rows))
 	}
 	expectLog := func(mock pgxmock.PgxPoolIface, activity string) {
 		mock.ExpectCommit()

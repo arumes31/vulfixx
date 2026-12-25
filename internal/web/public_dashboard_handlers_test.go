@@ -5,6 +5,7 @@ import (
 	"cve-tracker/internal/db"
 	"cve-tracker/internal/models"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +74,37 @@ func TestPublicDashboardHandler_DefaultView_CacheMiss(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+func TestPublicDashboardHandler_FailedQueryIsNotCached(t *testing.T) {
+	timeout := errors.New("statement timeout")
+	for _, tt := range []struct {
+		name       string
+		stats, cve error
+		cached     int64
+	}{{"ok", nil, nil, 1}, {"statistics fail", timeout, nil, 0}, {"list fails", nil, timeout, 0}} {
+		t.Run(tt.name, func(t *testing.T) {
+			mock, err := db.SetupTestDB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mock.Close()
+			app := setupTestApp(t, mock)
+			if tt.stats == nil {
+				app.Redis.Set(t.Context(), "vulfixx:dashboard_stats", `{"total": 5, "epss_dist": [1, 1, 1, 2]}`, time.Minute)
+			}
+			mock.MatchExpectationsInOrder(false)
+			mock.ExpectQuery("SELECT.*ORDER BY.*OFFSET").WithArgs(20, 0).
+				WillReturnRows(pgxmock.NewRows([]string{"id"}).RowError(0, tt.cve))
+			app.PublicDashboardHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+			if n := app.Redis.Exists(t.Context(), "public_dashboard_default_v2").Val(); n != tt.cached {
+				t.Errorf("cached = %d, want %d", n, tt.cached)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
