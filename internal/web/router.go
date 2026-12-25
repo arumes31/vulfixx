@@ -15,6 +15,9 @@ import (
 	"github.com/rs/cors"
 )
 
+// maxRequestBody caps every request body; handlers may set a lower limit.
+const maxRequestBody = 1 << 20
+
 // Routes initializes the application router and middlewares.
 func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	r := chi.NewRouter()
@@ -29,6 +32,9 @@ func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	// activity logs. ProxyMiddleware below does the same job with the trust check intact.
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	// No route takes uploads. Without a cap, r.FormValue spools an oversized multipart
+	// body to temp files that net/http does not remove for a request copied by WithContext.
+	r.Use(middleware.RequestSize(maxRequestBody))
 	r.Use(app.ProxyMiddleware)
 	r.Use(app.SecurityHeadersMiddleware)
 	// Every request gets 60s, except the activity stream, which stays open.

@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"cve-tracker/internal/config"
+	"cve-tracker/internal/db"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pashagolub/pgxmock/v6"
@@ -152,4 +156,45 @@ func TestRouter_CSPReportCSRFBypass(t *testing.T) {
 			t.Errorf("expected 400 Bad Request from CSPReportHandler, got %d", rr.Code)
 		}
 	})
+}
+
+func TestRoutes_LimitsRequestBody(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create pgxmock: %v", err)
+	}
+	defer mock.Close()
+	oldPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = oldPool }()
+
+	handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
+	if err != nil {
+		t.Fatalf("failed to construct routes: %v", err)
+	}
+
+	for name, tt := range map[string]struct {
+		padding int
+		want    string
+	}{
+		"within limit": {1 << 10, "Invalid or expired token"}, // read and looked up
+		"over limit":   {maxRequestBody, "Missing token"},     // the form is never parsed
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			_ = form.WriteField("token", "x")
+			file, _ := form.CreateFormFile("f", "f")
+			_, _ = file.Write(make([]byte, tt.padding))
+			_ = form.Close()
+
+			req := httptest.NewRequest("POST", "/verify-email", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if !strings.Contains(rr.Body.String(), tt.want) {
+				t.Errorf("status %d, body %q, want %q", rr.Code, rr.Body.String(), tt.want)
+			}
+		})
+	}
 }
