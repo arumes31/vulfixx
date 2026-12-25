@@ -61,6 +61,6 @@ Database changes go into a new numbered file in `internal/db/sql/migrations/`. N
 3. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if users or operators notice the change.
 4. Update the README or the [guide](guide/README.md) if a variable, a command or a feature changes.
 
-CI runs the tests with the race detector, golangci-lint, gosec, govulncheck and osv-scanner, then builds the image and scans it with Trivy. The [coding standards](guide/README.md#ref-coding-standards) and the [architecture](guide/README.md#ref-project-architecture) are in the guide.
+CI runs the tests with the race detector, golangci-lint, gosec, govulncheck, osv-scanner, a dead-code check and a licence check, and it builds the image and scans it with Trivy. The [coding standards](guide/README.md#ref-coding-standards) and the [architecture](guide/README.md#ref-project-architecture) are in the guide.
 
 By contributing you agree that your work is published under the [MIT license](LICENSE).

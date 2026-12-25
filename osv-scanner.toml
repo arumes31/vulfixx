@@ -1,4 +1,4 @@
-# Suppressions for `osv-scanner -r .` — the "Godep (Dependency Scan)" CI gate.
+# Suppressions for `osv-scanner -r .` — the "Run OSV Scanner" step in CI.
 #
 # osv-scanner matches advisories against dependency versions without call-graph
 # analysis, so it reports findings that are not reachable from this module.
