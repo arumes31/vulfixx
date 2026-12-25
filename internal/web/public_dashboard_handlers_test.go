@@ -77,7 +77,7 @@ func TestPublicDashboardHandler_DefaultView_CacheMiss(t *testing.T) {
 	}
 }
 
-// A page with a failed query is cached only briefly, and each query runs once.
+// A page with a failed query is cached only briefly.
 func TestPublicDashboardHandler_FailedQueryIsCachedBriefly(t *testing.T) {
 	timeout := errors.New("statement timeout")
 	for _, tt := range []struct {
@@ -98,6 +98,9 @@ func TestPublicDashboardHandler_FailedQueryIsCachedBriefly(t *testing.T) {
 			}
 			defer mock.Close()
 			app := setupTestApp(t, mock)
+			statsCache.Lock()
+			statsCache.total = 0
+			statsCache.Unlock()
 			failing := func(err error) *pgxmock.Rows { return pgxmock.NewRows([]string{"id"}).RowError(0, err) }
 			counts := mock.ExpectQuery("SELECT COUNT.* FROM cves")
 			if tt.counts != nil {
@@ -115,7 +118,34 @@ func TestPublicDashboardHandler_FailedQueryIsCachedBriefly(t *testing.T) {
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Error(err)
 			}
+			statsCache.RLock()
+			defer statsCache.RUnlock()
+			if tt.counts == nil && statsCache.total != 5 {
+				t.Errorf("total = %d, want the counted 5", statsCache.total)
+			}
 		})
+	}
+}
+
+func TestPublicDashboardHandler_TimedOutRequestIsCachedBriefly(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app := setupTestApp(t, mock)
+	timedOut, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	for _, tt := range []struct {
+		ctx  context.Context
+		want time.Duration
+	}{{gone, -2}, {timedOut, incompleteCacheTime}} { // -2: no such key
+		app.PublicDashboardHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil).WithContext(tt.ctx))
+		if got := app.Redis.TTL(t.Context(), "public_dashboard_default_v2").Val(); got != tt.want {
+			t.Errorf("%v: cached for %v, want %v", tt.ctx.Err(), got, tt.want)
+		}
 	}
 }
 

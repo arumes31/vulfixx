@@ -1479,6 +1479,10 @@ func (a *App) savePublicDashboardToCache(ctx context.Context, filters publicDash
 		if a.Redis == nil {
 			slog.Warn("cachePublicDashboardData: Redis is nil, skipping cache set")
 		} else {
+			// Two queries at their time limit use up the whole request. Not for a visitor who left.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				ctx = context.WithoutCancel(ctx)
+			}
 			_ = a.Redis.Set(ctx, cacheKey, jsonData, cacheFor).Err()
 		}
 	}
