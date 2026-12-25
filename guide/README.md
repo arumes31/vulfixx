@@ -239,7 +239,7 @@ The application is configured via environment variables, which Docker Compose re
 | `REDIS_SENTINEL_MASTER`, `REDIS_SENTINEL_ADDRS` | none | No | Use Redis Sentinel: master name and comma-separated addresses |
 | `REDIS_CLUSTER_ADDRS` | none | No | Use Redis Cluster: comma-separated addresses |
 | **Keys and accounts** | | | |
-| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Changing it makes stored values unreadable |
+| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets, webhook URLs, feed tokens and team invite codes. Any random string. Changing it makes stored values unreadable |
 | `SESSION_KEY` | none | Yes | Signs sessions, 32 bytes |
 | `CSRF_KEY` | none | Yes | CSRF protection key, 32 bytes |
 | `WEBHOOK_SECRET` | none | Yes | Master key for the webhook signing keys of the users. Changing it changes all of them |

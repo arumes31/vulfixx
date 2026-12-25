@@ -90,7 +90,7 @@ Then sign in at <http://localhost:8080>:
 2. Add `ADMIN_TOTP_SECRET` to an authenticator app as a time-based key. You need its code after the password.
 3. Create a monitor under Subscriptions. The first NVD sync fills the dashboard in the background.
 
-Keep a copy of `.env`: without `ENCRYPTION_KEY`, the stored TOTP secrets and webhook URLs are lost. Keep it apart from the database backups, because both together reveal these secrets. To send mail, set the `SMTP_*` variables and run the last command again.
+Keep a copy of `.env`: without `ENCRYPTION_KEY`, the stored TOTP secrets, webhook URLs, feed tokens and invite codes are lost. Keep it apart from the database backups, because both together reveal these secrets. To send mail, set the `SMTP_*` variables and run the last command again.
 
 ## Installation
 
@@ -199,8 +199,9 @@ Compose reads these variables from `.env`. The quick start already sets every re
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
 | `DB_PASSWORD` | none | Yes | PostgreSQL password. |
-| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Do not change it later. |
+| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets, webhook URLs, feed tokens and team invite codes. Any random string. Do not change it later. |
 | `SESSION_KEY`, `CSRF_KEY` | none | Yes | 32 bytes each: 64 hex characters, base64 of 32 bytes, or 32 plain characters. |
+| `REDIS_PASSWORD` | none | No | Password of the bundled Redis. The quick start sets it. |
 | `WEBHOOK_SECRET` | none | Yes | The signing key of each user for outgoing webhooks is derived from it. |
 | `ADMIN_EMAIL` | none | Yes | Login of the first administrator. |
 | `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Used when that account is created. The TOTP secret is base32. |
