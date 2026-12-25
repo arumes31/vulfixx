@@ -2,10 +2,10 @@ package web
 
 import (
 	"context"
-	"cve-tracker/internal/auth"
-	"cve-tracker/internal/config"
 	"crypto/sha256"
 	"crypto/subtle"
+	"cve-tracker/internal/auth"
+	"cve-tracker/internal/config"
 	"encoding/hex"
 	"errors"
 	"fmt"

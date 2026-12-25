@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"cve-tracker/internal/models"
-
 )
 
 const osvConcurrency = 10
