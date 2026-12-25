@@ -233,7 +233,7 @@ The application is configured via environment variables, which Docker Compose re
 | `DB_PASSWORD` | none | Yes | PostgreSQL password |
 | `DB_SSLMODE` | `prefer` | No | `disable`, `prefer`, `require`, `verify-ca` or `verify-full` |
 | `DB_REPLICA_HOST` | none | No | Read replica. `DB_REPLICA_PORT`, `_USER`, `_PASSWORD` and `_NAME` default to the primary's values |
-| `REDIS_URL` | `redis:6379` | Outside Compose | `host:port`, or a `redis://` or `rediss://` URL |
+| `REDIS_URL` | `redis:6379` | Outside Compose | `host:port`. The worker queue does not accept `redis://` or `rediss://` URLs |
 | `REDIS_PASSWORD` | none | No | Redis password, if it is not part of the URL |
 | `REDIS_SENTINEL_MASTER`, `REDIS_SENTINEL_ADDRS` | none | No | Use Redis Sentinel: master name and comma-separated addresses |
 | `REDIS_CLUSTER_ADDRS` | none | No | Use Redis Cluster: comma-separated addresses |
@@ -242,7 +242,7 @@ The application is configured via environment variables, which Docker Compose re
 | `SESSION_KEY` | none | Yes | Signs sessions, 32 bytes |
 | `CSRF_KEY` | none | Yes | CSRF protection key, 32 bytes |
 | `WEBHOOK_SECRET` | none | Yes | HMAC key for outgoing webhooks (`X-Vulfixx-Signature`) |
-| `ADMIN_EMAIL` | `admin@example.com` | Yes | Login of the seeded administrator, also gets the health alerts |
+| `ADMIN_EMAIL` | none (`admin@example.com` in `docker-compose.yml`) | Yes | Login of the seeded administrator, also gets the health alerts |
 | `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Password and base32 TOTP secret of the seeded administrator. Applied only when the account is created |
 | `ADMIN_FORCE_RESET` | `false` | No | `true` overwrites the password and TOTP secret of the existing administrator at startup. Remove it again afterwards |
 | **Web** | | | |
@@ -253,7 +253,7 @@ The application is configured via environment variables, which Docker Compose re
 | `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges whose forwarding headers are trusted. List only your proxy: a client inside a trusted range can fake its address |
 | `ENABLE_CLOUDFLARE_PROXY` | `false` | No | `true` reads the client address from `CF-Connecting-IP` when the request comes from a trusted proxy |
 | `ALLOWED_ORIGINS` | localhost and `BASE_URL` | No | Comma-separated CORS origins |
-| `SENTRY_DSN` | none | No | Sends errors to Sentry |
+| `SENTRY_DSN` | none | No | Sends errors and request traces to Sentry |
 | **Mail and webhooks** | | | |
 | `SMTP_HOST`, `SMTP_PORT` | `smtp.example.com`, `587` | For mail | SMTP server |
 | `SMTP_USER` | `user@example.com` | For mail | SMTP user |
@@ -304,7 +304,7 @@ For local development you need [Go 1.27.5](https://go.dev/dl/), or Docker to run
 1. Branch from `main`. Nothing is committed to `main` directly.
 2. Make the change with its tests and run `./scripts/pre-push.sh` (golangci-lint plus `go test -short ./...`).
 3. Open a pull request. CI (`.github/workflows/docker-build.yml`) runs lint, gosec, govulncheck, osv-scanner and the test suite with the race detector, then builds the image and scans it with Trivy. CodeQL, gitleaks, a licence check, a dead-code check and a dependency review run as separate workflows. Advisory AI reviews comment on the pull request.
-4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `latest`, `edge` and `sha-<short>` for amd64 and arm64; tags `v*.*.*` publish `X.Y.Z` and `X.Y`.
+4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `latest`, `edge` and `sha-<short>` for amd64 and arm64; tags `v*.*.*` publish `X.Y.Z` and `X.Y`. A push that only changes Markdown, `LICENSE` or issue forms publishes nothing.
 
 To run the CI pipeline locally with [act](https://github.com/nektos/act): `act`, or one job with `act -j test`.
 

@@ -21,7 +21,7 @@ Changes since the end of November 2026.
 
 ### Changed
 
-- **Upgrade note:** the Compose files now pass on every setting documented in `.env.example`. Lines in your `.env` that had no effect so far become active, for example `SECURE_COOKIE`, `NVD_API_KEY`, `SMTP_MAILFROM`, `DB_SSLMODE` and `ADMIN_FORCE_RESET`, and `APP_ENV` in `docker-compose.ghcr.yml`. Values from an `env_file:` in your own override file no longer apply to these settings; move them to `.env`. Check them before you update; the bundled PostgreSQL has no TLS, so `DB_SSLMODE` must stay `prefer` or `disable`.
+- **Upgrade note:** the Compose files now pass on every setting documented in `.env.example`, except the fixed `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_NAME` and `REDIS_URL`. Lines in your `.env` that had no effect so far become active, for example `SECURE_COOKIE`, `NVD_API_KEY`, `SMTP_MAILFROM`, `DB_SSLMODE` and `ADMIN_FORCE_RESET`, and `APP_ENV` in `docker-compose.ghcr.yml`. Values from an `env_file:` in your own override file no longer apply to these settings; move them to `.env`. Check them before you update; the bundled PostgreSQL has no TLS, so `DB_SSLMODE` must stay `prefer` or `disable`.
 - **Upgrade note:** the Compose files use PostgreSQL 18 and Redis 8. An existing `pgdata` volume is upgraded in place at the first start, so back it up first. ([#1135])
 - **Upgrade note:** webhooks need a direct HTTPS address. Redirects are not followed. ([#1141])
 - **Upgrade note:** the app refuses to start while a secret still has its value from `.env.example`. ([#1129])

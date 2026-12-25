@@ -136,8 +136,9 @@ Images are built for `linux/amd64` and `linux/arm64`. `docker buildx imagetools 
 
 ```sh
 docker compose -f docker-compose.ghcr.yml exec -T db \
-  pg_dump -U cveuser cvetracker | gzip > vulfixx-backup.sql.gz
-docker compose -f docker-compose.ghcr.yml pull \
+  pg_dump -U cveuser -Z 6 cvetracker > vulfixx-backup.tmp \
+  && mv vulfixx-backup.tmp vulfixx-backup.sql.gz \
+  && docker compose -f docker-compose.ghcr.yml pull \
   && docker compose -f docker-compose.ghcr.yml up -d
 ```
 
@@ -198,7 +199,7 @@ Compose reads these variables from `.env`. The quick start already sets every re
 | `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Do not change it later. |
 | `SESSION_KEY`, `CSRF_KEY` | none | Yes | 32 bytes each: 64 hex characters, base64 of 32 bytes, or 32 plain characters. |
 | `WEBHOOK_SECRET` | none | Yes | Signs outgoing webhooks (HMAC-SHA256). |
-| `ADMIN_EMAIL` | `admin@example.com` | Yes | Login of the first administrator. |
+| `ADMIN_EMAIL` | none | Yes | Login of the first administrator. |
 | `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Used when that account is created. The TOTP secret is base32. |
 | `SMTP_PASS` | none | Yes | SMTP password. Must not be empty, even without mail. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_MAILFROM` | example values | For mail | Your mail server and the sender address. |
