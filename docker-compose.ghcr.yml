@@ -24,7 +24,7 @@ services:
       - CSRF_KEY=${CSRF_KEY:?CSRF_KEY is required}
       - SECURE_COOKIE=${SECURE_COOKIE:-true}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
-      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:?ADMIN_EMAIL is required}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       - ADMIN_TOTP_SECRET=${ADMIN_TOTP_SECRET:?ADMIN_TOTP_SECRET is required}
       - ADMIN_FORCE_RESET=${ADMIN_FORCE_RESET:-false}
