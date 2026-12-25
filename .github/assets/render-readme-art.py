@@ -130,7 +130,6 @@ def social_preview():
     from PIL import Image, ImageDraw, ImageFont
 
     t = D["themes"]["dark"]
-    fonts = "/usr/share/fonts/truetype/dejavu/DejaVuSans"
     im = Image.new("RGB", (1280, 640), t["bg"])
     draw = ImageDraw.Draw(im)
     for p in range(0, 1280, 32):
@@ -139,8 +138,8 @@ def social_preview():
     logo = Image.open(HERE.parent.parent / "static/img/logo.png").convert("RGBA")
     logo.thumbnail((360, 400))
     im.paste(logo, (90, (640 - logo.height) // 2), logo)
-    draw.text((500, 210), D["name"], fill=t["ink"], font=ImageFont.truetype(fonts + "-Bold.ttf", 120))
-    draw.text((506, 370), D["tagline"], fill=t["muted"], font=ImageFont.truetype(fonts + ".ttf", 34))
+    draw.text((500, 210), D["name"], fill=t["ink"], font=ImageFont.truetype("DejaVuSans-Bold.ttf", 120))
+    draw.text((506, 370), D["tagline"], fill=t["muted"], font=ImageFont.truetype("DejaVuSans.ttf", 34))
     im.save(HERE.parent / "social-preview.png", optimize=True)
 
 
