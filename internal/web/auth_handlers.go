@@ -185,6 +185,7 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session.Values["user_id"] = preAuthUserID
+		session.Values["login_at"] = a.Now().Unix()
 		session.Values["totp_verified"] = true
 
 		var isAdmin bool
@@ -247,6 +248,13 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	a.rememberLoginDevice(w, r, user.ID)
 
 	if user.IsTOTPEnabled {
+		// Start from an empty session: the old one may be signed in as someone else,
+		// or have been revoked while the password was being checked.
+		if err := regenerateSession(r, w, session); err != nil {
+			log.Printf("Error invalidating old session: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 		session.Values["pre_auth_user_id"] = user.ID
 		session.Values["pre_auth_ts"] = time.Now().Unix()
 		session.Values["pre_auth_attempts"] = 0
@@ -270,6 +278,7 @@ func (a *App) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session.Values["user_id"] = user.ID
+	session.Values["login_at"] = a.Now().Unix()
 	session.Values["is_admin"] = user.IsAdmin
 	if err := session.Save(r, w); err != nil {
 		log.Printf("Error saving new session: %v", err)
@@ -342,6 +351,17 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 
 	if !a.consumeCaptcha(w, r, captchaAnswer) {
 		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": "Invalid captcha answer"})
+		return
+	}
+
+	// A registration mails the address, so it shares the budget of the resend forms. The
+	// count does not depend on whether an account exists, so the message reveals nothing.
+	if limited, err := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
+		msg := "Too many registration attempts for this address. Please try again in 30 minutes."
+		if err != nil {
+			msg = "Registration is temporarily unavailable. Please try again later."
+		}
+		a.RenderTemplate(w, r, "register.html", map[string]interface{}{"Error": msg})
 		return
 	}
 
@@ -627,8 +647,8 @@ func (a *App) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 // confirmLinkToken handles the GET half of an emailed link: it renders a page
 // whose button POSTs the token back, and returns "" so the caller stops. Mail
 // gateways and link scanners prefetch URLs, so a GET must never consume a token.
-// On POST it returns the submitted token.
-func (a *App) confirmLinkToken(w http.ResponseWriter, r *http.Request, postURL, prompt string) string {
+// On POST it returns the submitted token. page is the data of confirm_action.html.
+func (a *App) confirmLinkToken(w http.ResponseWriter, r *http.Request, page map[string]interface{}) string {
 	token := r.URL.Query().Get("token")
 	if r.Method == http.MethodPost {
 		token = r.FormValue("token")
@@ -637,24 +657,39 @@ func (a *App) confirmLinkToken(w http.ResponseWriter, r *http.Request, postURL, 
 		http.Error(w, "Missing token", http.StatusBadRequest)
 		return ""
 	}
+	page["Token"] = token
 	if r.Method != http.MethodPost {
-		a.RenderTemplate(w, r, "confirm_action.html", map[string]interface{}{
-			"PostURL": postURL,
-			"Prompt":  prompt,
-			"Token":   token,
-		})
+		a.RenderTemplate(w, r, "confirm_action.html", page)
 		return ""
 	}
 	return token
 }
 
 func (a *App) VerifyEmailHandler(w http.ResponseWriter, r *http.Request) {
-	token := a.confirmLinkToken(w, r, "/verify-email", "Confirm that you want to verify this email address.")
+	page := map[string]interface{}{
+		"PostURL":     "/verify-email",
+		"Prompt":      "Enter the password you registered with to verify this email address. If you did not register, close this page.",
+		"AskPassword": true,
+	}
+	token := a.confirmLinkToken(w, r, page)
 	if token == "" {
 		return
 	}
 
-	err := auth.VerifyEmail(r.Context(), token)
+	// A wrong password here counts like a failed login from this network.
+	rlKey := loginIPFailureKey(a.GetClientIP(r))
+	if limited, _ := a.reserveAttempts(r.Context(), loginFailureWindow, []string{rlKey}, []int{loginIPMaxFailures}); limited {
+		page["Error"] = "Too many attempts. Please try again in 15 minutes."
+		a.RenderTemplate(w, r, "confirm_action.html", page)
+		return
+	}
+	err := auth.VerifyEmail(r.Context(), token, r.FormValue("password"))
+	if errors.Is(err, auth.ErrWrongPassword) {
+		page["Error"] = "This is not the password of the latest registration for this address. If you forgot it, or someone else registered your address, register again to get a new link."
+		a.RenderTemplate(w, r, "confirm_action.html", page)
+		return
+	}
+	a.refundAttempts(r.Context(), rlKey)
 	if err != nil {
 		http.Error(w, "Invalid or expired token", http.StatusBadRequest)
 		return
@@ -664,7 +699,10 @@ func (a *App) VerifyEmailHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) ConfirmEmailChangeHandler(w http.ResponseWriter, r *http.Request) {
-	token := a.confirmLinkToken(w, r, "/confirm-email-change", "Confirm the change of this account's email address.")
+	token := a.confirmLinkToken(w, r, map[string]interface{}{
+		"PostURL": "/confirm-email-change",
+		"Prompt":  "Confirm the change of this account's email address.",
+	})
 	if token == "" {
 		return
 	}

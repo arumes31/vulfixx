@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -46,6 +47,7 @@ func (a *App) TeamsHandler(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	var teams []map[string]interface{}
+	owned := map[int]map[string]interface{}{}
 	for rows.Next() {
 		var t models.Team
 		var role string
@@ -53,21 +55,148 @@ func (a *App) TeamsHandler(w http.ResponseWriter, r *http.Request) {
 			log.Printf("Error scanning team row: %v", err)
 			continue
 		}
-		teams = append(teams, map[string]interface{}{
-			"ID":         t.ID,
-			"Name":       t.Name,
-			"InviteCode": t.InviteCode,
-			"Role":       role,
-			"CreatedAt":  t.CreatedAt,
-		})
+		team := map[string]interface{}{
+			"ID":        t.ID,
+			"Name":      t.Name,
+			"Role":      role,
+			"CreatedAt": t.CreatedAt,
+		}
+		// Only owners decide who gets in, so only they see the code.
+		if role == "owner" {
+			team["InviteCode"] = t.InviteCode
+			owned[t.ID] = team
+		}
+		teams = append(teams, team)
 	}
 	if err := rows.Err(); err != nil {
 		log.Printf("Error iterating team rows in TeamsHandler: %v", err)
+	}
+	if len(owned) > 0 {
+		if err := a.addTeamMembers(r.Context(), userID, owned); err != nil {
+			log.Printf("Error loading team members in TeamsHandler: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	a.RenderTemplate(w, r, "teams.html", map[string]interface{}{
 		"Teams": teams,
 	})
+}
+
+// addTeamMembers sets "Members" on each team the user owns: the members an owner can remove.
+func (a *App) addTeamMembers(ctx context.Context, ownerID int, owned map[int]map[string]interface{}) error {
+	rows, err := a.Pool.Query(ctx, `
+		SELECT m.team_id, u.id, u.email
+		FROM team_members m
+		JOIN users u ON u.id = m.user_id
+		JOIN team_members o ON o.team_id = m.team_id AND o.user_id = $1 AND o.role = 'owner'
+		WHERE m.role <> 'owner'
+		ORDER BY u.email
+	`, ownerID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	members := map[int][]map[string]interface{}{}
+	for rows.Next() {
+		var teamID, id int
+		var email string
+		if err := rows.Scan(&teamID, &id, &email); err != nil {
+			return err
+		}
+		members[teamID] = append(members[teamID], map[string]interface{}{"ID": id, "Email": email})
+	}
+	for teamID, list := range members {
+		if team, ok := owned[teamID]; ok {
+			team["Members"] = list
+		}
+	}
+	return rows.Err()
+}
+
+// RotateInviteHandler replaces the invite code of a team the user owns.
+func (a *App) RotateInviteHandler(w http.ResponseWriter, r *http.Request) {
+	a.changeTeamAccess(w, r, 0)
+}
+
+// RemoveTeamMemberHandler removes a member from a team the user owns.
+func (a *App) RemoveTeamMemberHandler(w http.ResponseWriter, r *http.Request) {
+	memberID, err := strconv.Atoi(r.FormValue("user_id"))
+	if err != nil || memberID <= 0 {
+		a.SendResponse(w, r, false, "", "", "Invalid member ID")
+		return
+	}
+	a.changeTeamAccess(w, r, memberID)
+}
+
+// changeTeamAccess gives a team a new invite code and, unless removeID is 0, removes
+// that member. Both always go together: a removed member may still know the old code.
+func (a *App) changeTeamAccess(w http.ResponseWriter, r *http.Request, removeID int) {
+	userID, ok := a.GetActiveUserID(r)
+	if !ok {
+		a.SendResponse(w, r, false, "", "", "Unauthorized")
+		return
+	}
+	teamID, err := strconv.Atoi(r.FormValue("team_id"))
+	if err != nil {
+		a.SendResponse(w, r, false, "", "", "Invalid team ID")
+		return
+	}
+	inviteCode, err := generateInviteCode()
+	if err != nil {
+		log.Printf("changeTeamAccess: %v", err)
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+
+	ctx := r.Context()
+	tx, err := a.Pool.Begin(ctx)
+	if err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The new code comes first: it locks the team row, so a join with the old code either
+	// finished before (and its row is deleted below) or no longer finds the team.
+	res, err := tx.Exec(ctx, `
+		UPDATE teams SET invite_code = $1
+		WHERE id = $2 AND EXISTS (SELECT 1 FROM team_members WHERE team_id = $2 AND user_id = $3 AND role = 'owner')
+	`, inviteCode, teamID, userID)
+	if err != nil {
+		log.Printf("changeTeamAccess: %v", err)
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+	if res.RowsAffected() == 0 {
+		a.SendResponse(w, r, false, "", "", "Forbidden: only a team owner can do this")
+		return
+	}
+	if removeID != 0 {
+		res, err = tx.Exec(ctx, "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2 AND role <> 'owner'", teamID, removeID)
+		if err != nil {
+			log.Printf("changeTeamAccess: %v", err)
+			a.SendResponse(w, r, false, "", "", "Internal server error")
+			return
+		}
+		if res.RowsAffected() == 0 {
+			a.SendResponse(w, r, false, "", "", "Member not found")
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+
+	if removeID != 0 {
+		a.LogActivity(ctx, userID, "team_member_removed", fmt.Sprintf("Removed user ID %d from team ID %d", removeID, teamID), a.GetClientIP(r), r.UserAgent())
+		a.SendResponse(w, r, true, "Member removed. The team has a new invite code.", "/teams", "")
+		return
+	}
+	a.LogActivity(ctx, userID, "team_invite_rotated", fmt.Sprintf("New invite code for team ID %d", teamID), a.GetClientIP(r), r.UserAgent())
+	a.SendResponse(w, r, true, "The team has a new invite code. The old one no longer works.", "/teams", "")
 }
 
 func (a *App) CreateTeamHandler(w http.ResponseWriter, r *http.Request) {
@@ -164,15 +293,27 @@ func (a *App) JoinTeamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tx, err := a.Pool.Begin(r.Context())
+	if err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	// The share lock keeps the code from being replaced until this join is committed.
 	var teamID int
-	err := a.Pool.QueryRow(r.Context(), "SELECT id FROM teams WHERE invite_code = $1", inviteCode).Scan(&teamID)
+	err = tx.QueryRow(r.Context(), "SELECT id FROM teams WHERE invite_code = $1 FOR SHARE", inviteCode).Scan(&teamID)
 	if err != nil {
 		a.SendResponse(w, r, false, "", "", "Invalid invite code")
 		return
 	}
 
-	cmdTag, err := a.Pool.Exec(r.Context(), "INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", teamID, userID)
+	cmdTag, err := tx.Exec(r.Context(), "INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", teamID, userID)
 	if err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		a.SendResponse(w, r, false, "", "", "Internal server error")
 		return
 	}

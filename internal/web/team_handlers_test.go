@@ -30,6 +30,8 @@ func TestTeamsHandler(t *testing.T) {
 					WillReturnRows(pgxmock.NewRows([]string{"id", "name", "invite_code", "role", "created_at"}).
 						AddRow(1, "Team A", "ABC", "owner", time.Now()).
 						AddRow(2, "Team B", "DEF", "member", time.Now()))
+				mock.ExpectQuery("SELECT m.team_id, u.id, u.email").WithArgs(1).
+					WillReturnRows(pgxmock.NewRows([]string{"team_id", "id", "email"}).AddRow(1, 5, "member@example.com"))
 				// RenderTemplate expectations
 				mock.ExpectQuery("SELECT onboarding_completed FROM users WHERE id = \\$1").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"onboarding_completed"}).AddRow(true))
@@ -79,6 +81,7 @@ func TestTeamsHandler(t *testing.T) {
 			req := httptest.NewRequest("GET", "/teams", nil)
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
 
@@ -92,6 +95,15 @@ func TestTeamsHandler(t *testing.T) {
 
 			if rr2.Code != tt.expectedStatus {
 				t.Errorf("expected status %d, got %d", tt.expectedStatus, rr2.Code)
+			}
+			if tt.name == "Success" {
+				body := rr2.Body.String()
+				if !strings.Contains(body, `data-invite="ABC"`) || !strings.Contains(body, "member@example.com") {
+					t.Error("an owner should see the invite code and the members")
+				}
+				if strings.Contains(body, "DEF") {
+					t.Error("a plain member must not see the invite code")
+				}
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Errorf("unmet expectations: %v", err)
@@ -261,6 +273,7 @@ func TestCreateTeamHandler(t *testing.T) {
 			req.Header.Set("Accept", "application/json")
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
 
@@ -318,9 +331,11 @@ func TestJoinTeamHandler(t *testing.T) {
 			form:   url.Values{"invite_code": {"wrong"}},
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code =").
+				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
 					WithArgs("wrong").
 					WillReturnError(fmt.Errorf("not found"))
+				mock.ExpectRollback()
 			},
 			expectedStatus: http.StatusBadRequest,
 			expectedBody:   "Invalid invite code",
@@ -331,12 +346,14 @@ func TestJoinTeamHandler(t *testing.T) {
 			form:   url.Values{"invite_code": {"abc"}},
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code =").
+				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
 					WithArgs("abc").
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
+				mock.ExpectCommit()
 				mock.ExpectExec("INSERT INTO user_activity_logs").
 					WithArgs(1, "team_joined", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnResult(pgxmock.NewResult("INSERT", 1))
@@ -350,12 +367,14 @@ func TestJoinTeamHandler(t *testing.T) {
 			form:   url.Values{"invite_code": {"abc"}},
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code =").
+				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
 					WithArgs("abc").
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
 					WillReturnError(fmt.Errorf("db error"))
+				mock.ExpectRollback()
 			},
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "Internal server error",
@@ -366,12 +385,14 @@ func TestJoinTeamHandler(t *testing.T) {
 			form:   url.Values{"invite_code": {"abc"}},
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code =").
+				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
 					WithArgs("abc").
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
 					WillReturnResult(pgxmock.NewResult("INSERT", 0)) // 0 rows affected = already exists
+				mock.ExpectCommit()
 			},
 			expectedStatus: http.StatusOK,
 			expectedBody:   "Already a member of this workspace",
@@ -393,6 +414,7 @@ func TestJoinTeamHandler(t *testing.T) {
 			req.Header.Set("Accept", "application/json")
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
 
@@ -577,6 +599,7 @@ func TestLeaveTeamHandler(t *testing.T) {
 			req.Header.Set("Accept", "application/json")
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			session.Values["team_id"] = tt.activeTeamID
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
@@ -720,6 +743,7 @@ func TestSwitchTeamHandler(t *testing.T) {
 			}
 			session, _ := app.SessionStore.Get(req, "vulfixx-session")
 			session.Values["user_id"] = tt.userID
+			session.Values["login_at"] = app.Now().Unix()
 			rr := httptest.NewRecorder()
 			_ = session.Save(req, rr)
 
@@ -745,6 +769,81 @@ func TestSwitchTeamHandler(t *testing.T) {
 						t.Errorf("expected redirect to /dashboard for unsafe referer %q, got %q", tt.referer, loc)
 					}
 				}
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Errorf("unmet expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestChangeTeamAccess(t *testing.T) {
+	const rotate, remove = "/teams/invite/rotate", "/teams/members/remove"
+	expectRotate := func(mock pgxmock.PgxPoolIface, rows int64) {
+		mock.ExpectBegin()
+		mock.ExpectExec("UPDATE teams SET invite_code = \\$1 WHERE id = \\$2 AND EXISTS .* role = 'owner'").
+			WithArgs(pgxmock.AnyArg(), 7, 1).WillReturnResult(pgxmock.NewResult("UPDATE", rows))
+	}
+	expectLog := func(mock pgxmock.PgxPoolIface, activity string) {
+		mock.ExpectCommit()
+		mock.ExpectExec("INSERT INTO user_activity_logs").
+			WithArgs(1, activity, pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	}
+	tests := []struct {
+		name, path string
+		form       url.Values
+		mockExpect func(mock pgxmock.PgxPoolIface)
+		status     int
+	}{
+		{"rotate", rotate, url.Values{"team_id": {"7"}}, func(m pgxmock.PgxPoolIface) {
+			expectRotate(m, 1)
+			expectLog(m, "team_invite_rotated")
+		}, http.StatusOK},
+		{"rotate_not_owner", rotate, url.Values{"team_id": {"7"}}, func(m pgxmock.PgxPoolIface) {
+			expectRotate(m, 0)
+			m.ExpectRollback()
+		}, http.StatusForbidden},
+		{"remove_also_rotates", remove, url.Values{"team_id": {"7"}, "user_id": {"5"}}, func(m pgxmock.PgxPoolIface) {
+			expectRotate(m, 1)
+			m.ExpectExec("DELETE FROM team_members .* role <> 'owner'").WithArgs(7, 5).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+			expectLog(m, "team_member_removed")
+		}, http.StatusOK},
+		{"remove_not_owner", remove, url.Values{"team_id": {"7"}, "user_id": {"5"}}, func(m pgxmock.PgxPoolIface) {
+			expectRotate(m, 0)
+			m.ExpectRollback()
+		}, http.StatusForbidden},
+		{"remove_unknown_member", remove, url.Values{"team_id": {"7"}, "user_id": {"9"}}, func(m pgxmock.PgxPoolIface) {
+			expectRotate(m, 1)
+			m.ExpectExec("DELETE FROM team_members").WithArgs(7, 9).WillReturnResult(pgxmock.NewResult("DELETE", 0))
+			m.ExpectRollback()
+		}, http.StatusNotFound},
+		// Must not fall through to a plain rotation.
+		{"remove_without_member", remove, url.Values{"team_id": {"7"}, "user_id": {"0"}}, func(pgxmock.PgxPoolIface) {}, http.StatusBadRequest},
+		{"bad_team", rotate, url.Values{"team_id": {"x"}}, func(pgxmock.PgxPoolIface) {}, http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock, err := db.SetupTestDB()
+			if err != nil {
+				t.Fatalf("failed to setup mock db: %v", err)
+			}
+			defer mock.Close()
+			app := setupTestApp(t, mock)
+			tt.mockExpect(mock)
+
+			req := httptest.NewRequest("POST", tt.path, strings.NewReader(tt.form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Accept", "application/json")
+			setSessionUser(t, app, req, 1, false)
+			rr := httptest.NewRecorder()
+			if tt.path == rotate {
+				app.RotateInviteHandler(rr, req)
+			} else {
+				app.RemoveTeamMemberHandler(rr, req)
+			}
+			if rr.Code != tt.status {
+				t.Errorf("status = %d, want %d: %s", rr.Code, tt.status, rr.Body.String())
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Errorf("unmet expectations: %v", err)

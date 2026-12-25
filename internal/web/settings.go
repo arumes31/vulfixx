@@ -487,7 +487,9 @@ func (a *App) verifyAccountPassword(ctx context.Context, userID int, email, pass
 
 // deleteUser removes an account and deletes, with their data, the teams it
 // leaves without any member: such a team would otherwise stay joinable through
-// its old invite code. With keepAdmins, admin accounts are not deleted. It
+// its old invite code. A team that keeps members but loses its last owner gets its
+// longest-standing member as owner, because only an owner can invite or remove people.
+// With keepAdmins, admin accounts are not deleted. It
 // reports whether a user row was removed.
 func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool, error) {
 	tx, err := a.Pool.Begin(ctx)
@@ -525,6 +527,11 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM teams t WHERE t.id = ANY($1)
 		AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)`, teamIDs); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE team_members m SET role = 'owner' WHERE m.team_id = ANY($1)
+		AND NOT EXISTS (SELECT 1 FROM team_members o WHERE o.team_id = m.team_id AND o.role = 'owner')
+		AND m.user_id = (SELECT f.user_id FROM team_members f WHERE f.team_id = m.team_id ORDER BY f.joined_at, f.user_id LIMIT 1)`, teamIDs); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

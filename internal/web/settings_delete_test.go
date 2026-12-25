@@ -355,5 +355,6 @@ func expectDeleteUser(mock pgxmock.PgxPoolIface, userID int, keepAdmins bool, de
 	}
 	mock.ExpectExec("SELECT 1 FROM teams WHERE id = ANY\\(\\$1\\) FOR UPDATE").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("SELECT", 1))
 	mock.ExpectExec("DELETE FROM teams").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("DELETE", 0))
+	mock.ExpectExec("UPDATE team_members m SET role = 'owner'").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	mock.ExpectCommit()
 }

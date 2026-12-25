@@ -36,6 +36,7 @@ func TestAssetsHandler(t *testing.T) {
 		req := httptest.NewRequest("GET", "/assets", nil)
 		session, _ := app.SessionStore.Get(req, "vulfixx-session")
 		session.Values["user_id"] = 1
+		session.Values["login_at"] = app.Now().Unix()
 		rr := httptest.NewRecorder()
 		_ = session.Save(req, rr)
 

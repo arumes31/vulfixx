@@ -90,7 +90,8 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 ### Analyst workspace
 - High-density dashboard with interactive column sorting, multi-variable filtering, risk distribution and top-15 CWE charts, and a compact mode for large lists.
 - Live activity stream (Server-Sent Events over Redis Pub/Sub) and a full audit log of status changes and acknowledgments.
-- Teams, guided onboarding tours and skeleton loading states.
+- Teams: owners share an invite code, can replace it, and can remove members. Removing a member also replaces the code. Owners see the email addresses of the members.
+- Guided onboarding tours and skeleton loading states.
 - Public threat-intelligence pages with Schema.org JSON-LD, Open Graph tags, `sitemap.xml` and `robots.txt` for the top 1000 threats.
 
 <a id="ref-operations"></a>
@@ -352,17 +353,17 @@ Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 What the application does to protect a deployment:
 
 - **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets encrypted at rest, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
-- **Sessions**: server-side in Redis, `HttpOnly`, `Secure`, `SameSite=Lax` cookies, at most three concurrent sessions per user.
+- **Sessions**: server-side in Redis, `HttpOnly`, `Secure`, `SameSite=Lax` cookies, at most three concurrent sessions per user. A session ends at the latest 30 days after the login. A revoked session cannot be restored by a request that was still running.
 - **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a nonce-based Content Security Policy, HSTS and the other standard security headers.
-- **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them.
+- **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them. Verifying an address also needs the password of the registration, because anyone can register an address that is not theirs.
 - **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are HMAC-signed (`X-Vulfixx-Signature`).
 - **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. The Compose files do not publish PostgreSQL or Redis on the host.
-- **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it.
+- **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it. A team that loses its last owner gets its longest-standing member as owner. Digests go to the address the account has when they are sent.
 
 <a id="ref-audit-history"></a>
 ### Audit history
 
-- **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, and six Go standard-library advisories (Go 1.27.5).
+- **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, revoked sessions that a running request could restore, team access that could not be withdrawn, unlimited mails through repeated registration, and six Go standard-library advisories (Go 1.27.5).
 - **April 2026**: static analysis (`gosec`), dependency scanning (`govulncheck`) and manual testing of the public surface. Fixed: tokens in URL paths, CSP nonces for inline scripts, SMTP header injection, SSRF checks in the sync workers.
 
 Known limits: the registration captcha is a plain arithmetic challenge and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL, so regenerate it in the settings if the URL leaks; with the bundled Compose files the application connects to PostgreSQL as the database superuser.

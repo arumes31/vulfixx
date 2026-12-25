@@ -294,6 +294,7 @@ func TestWorkerAlert_ProcessUserBuffer(t *testing.T) {
 		data2, _ := json.Marshal(map[string]interface{}{"cve": cve2, "email": "user@example.com", "asset_name": "", "sub": sub})
 
 		rdb.RPush(context.Background(), key, data1, data2)
+		expectUserEmail(mock, userID)
 
 		if err := w.processUserBuffer(context.Background(), flushPayload{UserID: userID, Mode: legacyBufferMode, WindowEnd: 1}, "alert_buffer_inflight:test"); err != nil {
 			t.Fatalf("processUserBuffer: %v", err)

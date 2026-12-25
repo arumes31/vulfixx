@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -23,7 +24,8 @@ var (
 	randRead                 = rand.Read
 	argon2idGeneratePassword = hashPasswordArgon2id
 
-	ErrConflict = errors.New("unable to create account")
+	ErrConflict      = errors.New("unable to create account")
+	ErrWrongPassword = errors.New("wrong password")
 )
 
 func HashPassword(password string) (string, error) {
@@ -87,10 +89,26 @@ func Register(ctx context.Context, email, password string) (string, error) {
 	}
 	return token, nil
 }
-func VerifyEmail(ctx context.Context, token string) error {
+
+// VerifyEmail verifies the account a mailed link belongs to. It needs the account's
+// password as well: anyone can register someone else's address (see Register), and the
+// owner of the mailbox must not activate an account whose password they did not choose.
+func VerifyEmail(ctx context.Context, token, password string) error {
 	// A link is valid for 7 days from when it was issued (registration or last resend).
-	res, err := db.Pool.Exec(ctx, `UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL
-		WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'`, token)
+	const byToken = " WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'"
+	var hash string
+	err := db.Pool.QueryRow(ctx, "SELECT password_hash FROM users"+byToken, token).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("invalid or expired token")
+	}
+	if err != nil {
+		return err
+	}
+	if ok, err := verifyPasswordArgon2id(hash, password); !ok || err != nil {
+		return ErrWrongPassword
+	}
+	// A registration since the check above has replaced the token, so this matches no row then.
+	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL"+byToken, token)
 	if err != nil {
 		return err
 	}

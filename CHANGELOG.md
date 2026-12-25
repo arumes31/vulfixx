@@ -17,6 +17,7 @@ Changes since the end of November 2026.
 - `/favicon.ico`, and versioned URLs for static files so a new release never runs with old styles or scripts. ([#1147])
 - Health checks for PostgreSQL and Redis in the Compose files. The app waits for both. ([#1135])
 - Signed build provenance for the published images. The app image (`linux/amd64`) is scanned before anything is pushed.
+- Team owners can replace the invite code and remove members. Removing a member also replaces the code.
 - Contribution guide, code of conduct, issue forms and this changelog.
 
 ### Changed
@@ -26,6 +27,9 @@ Changes since the end of November 2026.
 - **Upgrade note:** webhooks need a direct HTTPS address. Redirects are not followed. ([#1141])
 - **Upgrade note:** the app refuses to start while a secret still has its value from `.env.example`. ([#1129])
 - **Upgrade note:** `ENCRYPTION_KEY` now protects TOTP secrets and webhook URLs. Changing it makes them unreadable. ([#1129], [#1137])
+- **Upgrade note:** everyone has to sign in once after the update. A session now ends 30 days after the login, and older sessions do not record when that was.
+- Verification links ask for the password of the registration. If you no longer know it, register again.
+- Team invite codes are visible to owners only. If a team has lost its last owner, its longest-standing member becomes the owner.
 - Verification and email change links open a confirmation page. Only its button changes anything. ([#1129])
 - Verification links expire after 7 days. ([#1137])
 - Alerts above 50 per hour move to the daily digest and are no longer dropped. ([#1138])
@@ -52,6 +56,10 @@ Changes since the end of November 2026.
 
 ### Security
 
+- A session that was revoked during a running request stays revoked.
+- Alert filters whose `regex:` patterns compile to a very large program are refused. A stored filter above the limit no longer matches; save it again in a shorter form.
+- Registrations of one address share the mail limit of "resend verification": 3 per 30 minutes.
+- Buffered digests go to the current address of the account, not to the one it had when the alert was found.
 - The client address is read correctly behind proxies that add their own `X-Forwarded-For` line, such as HAProxy.
 - Webhooks to IPv6 addresses outside the global unicast range are refused.
 - Request bodies are limited to 1 MiB.

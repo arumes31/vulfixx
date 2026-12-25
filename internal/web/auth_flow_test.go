@@ -106,6 +106,30 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 		}
 	})
 
+	// Registrations of one address share the mail budget of the resend forms, whatever the IP.
+	t.Run("RegistrationMailBudget", func(t *testing.T) {
+		ctx := context.Background()
+		app.Redis.Del(ctx, "reg_limit:127.0.0.1")
+		app.Redis.Set(ctx, resendEmailKey("victim@example.com"), resendEmailMaxAttempts, 30*time.Minute)
+		respCap, err := client.Get(ts.URL + "/captcha")
+		if err != nil {
+			t.Fatalf("failed to get captcha: %v", err)
+		}
+		respCap.Body.Close()
+
+		// No INSERT is expected: the account must not be touched either.
+		resp, err := client.PostForm(ts.URL+"/register", url.Values{
+			"email": {"Victim@example.com"}, "password": {password}, "password_confirm": {password}, "captcha": {"10"},
+		})
+		if err != nil {
+			t.Fatalf("failed to post registration: %v", err)
+		}
+		defer resp.Body.Close()
+		if body, _ := io.ReadAll(resp.Body); !strings.Contains(string(body), "Too many registration attempts for this address") {
+			t.Error("expected the per-address limit to apply to registrations")
+		}
+	})
+
 	// 3. Resend Verification
 	t.Run("ResendVerification", func(t *testing.T) {
 		app.Redis.Del(context.Background(), "reg_limit:127.0.0.1")

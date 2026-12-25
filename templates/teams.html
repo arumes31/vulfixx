@@ -41,9 +41,14 @@
                         <span class="material-symbols-outlined text-xl" aria-hidden="true">more_vert</span>
                     </button>
                     <div id="menu-{{.ID}}" role="menu" class="action-menu-dropdown hidden absolute right-0 mt-2 w-48 bg-[#181c22] border border-white/10 rounded-xl shadow-2xl z-50 p-2 glass">
+                        {{if eq .Role "owner"}}
                         <button role="menuitem" data-invite="{{.InviteCode}}" class="copy-invite w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-300 hover:bg-white/5 hover:text-white rounded-lg transition-all text-left">
                             <span class="material-symbols-outlined text-sm" aria-hidden="true">content_copy</span> Copy Invite
                         </button>
+                        <button role="menuitem" data-id="{{.ID}}" data-name="{{.Name}}" class="rotate-invite w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-300 hover:bg-white/5 hover:text-white rounded-lg transition-all text-left">
+                            <span class="material-symbols-outlined text-sm" aria-hidden="true">autorenew</span> New Invite Code
+                        </button>
+                        {{end}}
                         <button role="menuitem" data-id="{{.ID}}" data-name="{{.Name}}" class="leave-team w-full flex items-center gap-3 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 hover:text-red-300 rounded-lg transition-all text-left">
                             <span class="material-symbols-outlined text-sm" aria-hidden="true">logout</span> Leave Team
                         </button>
@@ -60,7 +65,20 @@
                         </div>
                     </div>
                 </div>
-                
+                {{if eq .Role "owner"}}
+                {{$team := .}}
+                <ul class="space-y-2 text-sm">
+                    {{range .Members}}
+                    <li class="flex items-center justify-between gap-3">
+                        <span class="truncate text-gray-300" title="{{.Email}}">{{.Email}}</span>
+                        <button data-id="{{$team.ID}}" data-name="{{$team.Name}}" data-user="{{.ID}}" data-email="{{.Email}}" aria-label="Remove {{.Email}} from {{$team.Name}}" class="remove-member text-red-400 hover:text-red-300 transition-colors">Remove</button>
+                    </li>
+                    {{else}}
+                    <li class="text-gray-500">No other members yet.</li>
+                    {{end}}
+                </ul>
+                {{end}}
+
                 <div class="pt-4 border-t border-white/5 flex gap-2">
                     <form action="/teams/switch" method="POST" class="w-full">
                         {{$.csrfField}}
@@ -128,7 +146,7 @@
 
         const desc = document.createElement('p');
         desc.className = 'text-gray-400';
-        desc.textContent = 'Enter the 8-byte unique workspace code to join an existing team.';
+        desc.textContent = 'Enter the invite code you got from a team owner. The owners of the team will see your email address.';
         container.appendChild(desc);
 
         const wrapper = document.createElement('div');
@@ -155,26 +173,26 @@
         ]);
     }
 
+    async function postTeam(path, fields) {
+        const data = await vulfixx.fetch(path, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-Token': getCSRFToken()
+            },
+            body: new URLSearchParams({ ...fields, 'gorilla.csrf.Token': getCSRFToken() })
+        });
+        if (data) setTimeout(() => window.location.reload(), 1000);
+    }
+
     async function submitJoin() {
         const input = document.getElementById('join-code');
         if (!input) return;
         const code = input.value;
         if (!code) return vulfixx.toast('Please enter a code', 'error');
         
-        const data = await vulfixx.fetch('/teams/join', {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRF-Token': getCSRFToken()
-            },
-            body: new URLSearchParams({
-                'invite_code': code,
-                'gorilla.csrf.Token': getCSRFToken()
-            })
-        });
-        
-        if (data) setTimeout(() => window.location.reload(), 1000);
+        await postTeam('/teams/join', { 'invite_code': code });
     }
 
     function showCreateModal() {
@@ -216,20 +234,7 @@
         const name = input.value;
         if (!name) return vulfixx.toast('Please enter a name', 'error');
         
-        const data = await vulfixx.fetch('/teams/create', {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRF-Token': getCSRFToken()
-            },
-            body: new URLSearchParams({
-                'name': name,
-                'gorilla.csrf.Token': getCSRFToken()
-            })
-        });
-        
-        if (data) setTimeout(() => window.location.reload(), 1000);
+        await postTeam('/teams/create', { 'name': name });
     }
 
     function showLeaveConfirm(id, name) {
@@ -247,20 +252,16 @@
     }
 
     async function submitLeave(id) {
-        const data = await vulfixx.fetch('/teams/leave', {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRF-Token': getCSRFToken()
-            },
-            body: new URLSearchParams({
-                'team_id': id,
-                'gorilla.csrf.Token': getCSRFToken()
-            })
-        });
-        
-        if (data) setTimeout(() => window.location.reload(), 1000);
+        await postTeam('/teams/leave', { 'team_id': id });
+    }
+
+    function confirmTeamAction(title, text, label, path, fields) {
+        const p = document.createElement('p');
+        p.textContent = text;
+        vulfixx.modal(title, p, [
+            { label: 'Cancel', onClick: () => vulfixx.closeModal() },
+            { label: label, primary: true, onClick: () => postTeam(path, fields) }
+        ]);
     }
 
     function initTeams() {
@@ -282,6 +283,18 @@
 
         document.querySelectorAll('.leave-team').forEach(el => {
             el.addEventListener('click', () => showLeaveConfirm(el.dataset.id, el.dataset.name));
+        });
+
+        document.querySelectorAll('.rotate-invite').forEach(el => {
+            el.addEventListener('click', () => confirmTeamAction('New Invite Code',
+                `Create a new invite code for ${el.dataset.name}? The current code stops working. Members stay in the team.`,
+                'Create Code', '/teams/invite/rotate', { 'team_id': el.dataset.id }));
+        });
+
+        document.querySelectorAll('.remove-member').forEach(el => {
+            el.addEventListener('click', () => confirmTeamAction('Remove Member',
+                `Remove ${el.dataset.email} from ${el.dataset.name}? They lose access at once, and the team gets a new invite code.`,
+                'Remove', '/teams/members/remove', { 'team_id': el.dataset.id, 'user_id': el.dataset.user }));
         });
 
         // Close menus when clicking outside

@@ -46,7 +46,7 @@ const legacyBufferMode = "legacy"
 // written to Redis; the subscription is reloaded at flush time.
 type bufferedAlert struct {
 	CVE       models.CVE `json:"cve"`
-	Email     string     `json:"email"`
+	Email     string     `json:"-"` // loaded when the buffer is flushed
 	AssetName string     `json:"asset_name"`
 	SubID     int        `json:"sub_id"`
 	// Sub is only set on entries buffered before sub_id existed.
@@ -108,7 +108,6 @@ func (w *Worker) routeAlert(ctx context.Context, userID int, cve *models.CVE, su
 	data := map[string]interface{}{
 		"id":         fmt.Sprintf("%d_%d", time.Now().UnixNano(), userID), // Unique ID for safe LRem
 		"cve":        cve,
-		"email":      email,
 		"asset_name": assetName,
 		"sub_id":     sub.ID,
 	}
@@ -457,6 +456,20 @@ func (w *Worker) deliverBufferedAlerts(ctx context.Context, userID int, blobs []
 	}
 	if len(items) == 0 {
 		return nil, nil
+	}
+
+	// The address is read now, not when the alerts were buffered: it may have changed
+	// since, and nothing is sent once the account is gone.
+	var email string
+	err := w.Pool.QueryRow(ctx, "SELECT email FROM users WHERE id = $1", userID).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return blobs, fmt.Errorf("load email of user %d: %w", userID, err)
+	}
+	for i := range items {
+		items[i].alert.Email = email
 	}
 
 	failed := make([][]string, len(items)) // failed channels per item
