@@ -81,7 +81,7 @@ func TestUpgradeKeepsTokensWorking(t *testing.T) {
 
 	goose.SetBaseFS(nil)
 	must(goose.DownToContext(ctx, conn, dir, 12))
-	must(goose.UpToContext(ctx, conn, dir, 13))
+	must(goose.UpContext(ctx, conn, dir))
 	check("down and up", "feed2", "invite2")
 
 	// Tokens of this version, from the mail back to the database.

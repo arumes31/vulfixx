@@ -467,8 +467,20 @@ func (a *App) getOrRefreshGlobalStats(ctx context.Context) (GlobalCVEStatsJSON, 
 		return statsJSON, err
 	}
 
+	// Stored before the next query: these counts are good even if that one fails.
+	now := time.Now()
+	statsCache.Lock()
+	statsCache.total = total
+	statsCache.newLast24h = new24h
+	statsCache.kevCount = kevCount
+	statsCache.critCount = critCount
+	statsCache.severityCounts = sevCounts
+	statsCache.epssDist = epssDist
+	statsCache.lastUpdated = now
+	statsCache.Unlock()
+
 	var topCWEs []CWEStat
-	rowsCwe, _ := a.Pool.Query(ctx, `
+	rowsCwe, err := a.Pool.Query(ctx, `
 		SELECT cwe_id, COALESCE(MAX(cwe_name), 'Unknown'), COUNT(*) as cnt 
 		FROM cves 
 		WHERE cwe_id IS NOT NULL AND cwe_id != '' 
@@ -476,18 +488,21 @@ func (a *App) getOrRefreshGlobalStats(ctx context.Context) (GlobalCVEStatsJSON, 
 		ORDER BY cnt DESC 
 		LIMIT 15
 	`)
-	if rowsCwe != nil {
-		for rowsCwe.Next() {
-			var s CWEStat
-			if err := rowsCwe.Scan(&s.ID, &s.Name, &s.Count); err == nil {
-				s.Name = models.GetCWEName(s.ID, s.Name)
-				topCWEs = append(topCWEs, s)
-			}
+	if err != nil {
+		return statsJSON, err
+	}
+	for rowsCwe.Next() {
+		var s CWEStat
+		if err := rowsCwe.Scan(&s.ID, &s.Name, &s.Count); err == nil {
+			s.Name = models.GetCWEName(s.ID, s.Name)
+			topCWEs = append(topCWEs, s)
 		}
-		rowsCwe.Close()
+	}
+	rowsCwe.Close()
+	if err := rowsCwe.Err(); err != nil {
+		return statsJSON, err
 	}
 
-	now := time.Now()
 	statsJSON = GlobalCVEStatsJSON{
 		Total:          total,
 		NewLast24h:     new24h,
@@ -500,14 +515,7 @@ func (a *App) getOrRefreshGlobalStats(ctx context.Context) (GlobalCVEStatsJSON, 
 	}
 
 	statsCache.Lock()
-	statsCache.total = total
-	statsCache.newLast24h = new24h
-	statsCache.kevCount = kevCount
-	statsCache.critCount = critCount
-	statsCache.severityCounts = sevCounts
 	statsCache.topCWEs = topCWEs
-	statsCache.epssDist = epssDist
-	statsCache.lastUpdated = now
 	statsCache.Unlock()
 
 	// Save to Redis (Expiration = 5 minutes)
