@@ -87,9 +87,12 @@ jobs:
         run: |
           export PATH="$GOPATH/bin:$PATH"
           go test -v -race ./...
-      # -run='^$' skips the unit tests, which just ran.
+      # -run='^$' skips the unit tests, which just ran. go test also passes without any benchmark.
       - name: Run benchmarks
-        run: go test -run='^$' -bench=. ./internal/...
+        run: |
+          go test -run='^$' -bench=. ./internal/... > /tmp/bench.txt || { cat /tmp/bench.txt; exit 1; }
+          cat /tmp/bench.txt
+          grep -q '^Benchmark' /tmp/bench.txt
 
   checks:
     name: Static Checks
@@ -108,8 +111,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install git and GNU tar (for actions/cache)
-        run: apk add --no-cache git tar
+      - name: Install git, GNU tar and zstd (for actions/cache)
+        run: apk add --no-cache git tar zstd
       - name: Cache Go tools, build and modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
