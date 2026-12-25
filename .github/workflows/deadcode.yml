@@ -57,7 +57,7 @@ jobs:
 
       - name: Run deadcode scan
         run: |
-          OUTPUT=$($(go env GOPATH)/bin/deadcode -test ./...)
+          OUTPUT=$("$(go env GOPATH)/bin/deadcode" -test ./...)
           if [ -n "$OUTPUT" ]; then
             echo "Dead code detected in the repository:"
             echo "$OUTPUT"
