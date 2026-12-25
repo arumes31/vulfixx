@@ -9,23 +9,33 @@ services:
       - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - DB_NAME=cvetracker
       - DB_PORT=5432
+      - DB_SSLMODE=${DB_SSLMODE:-prefer}
       - REDIS_URL=redis:6379
+      # Production is the default; set APP_ENV=development explicitly for local work.
+      - APP_ENV=${APP_ENV:-production}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       - SESSION_KEY=${SESSION_KEY:?SESSION_KEY is required}
       - SMTP_HOST=${SMTP_HOST:-smtp.example.com}
       - SMTP_PORT=${SMTP_PORT:-587}
       - SMTP_USER=${SMTP_USER:-user@example.com}
       - SMTP_PASS=${SMTP_PASS:?SMTP_PASS is required}
+      - SMTP_MAILFROM=${SMTP_MAILFROM:-}
       - BASE_URL=${BASE_URL:-http://localhost:8080}
       - CSRF_KEY=${CSRF_KEY:?CSRF_KEY is required}
-      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - SECURE_COOKIE=${SECURE_COOKIE:-true}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       - ADMIN_TOTP_SECRET=${ADMIN_TOTP_SECRET:?ADMIN_TOTP_SECRET is required}
+      - ADMIN_FORCE_RESET=${ADMIN_FORCE_RESET:-false}
+      - NVD_API_KEY=${NVD_API_KEY:-}
+      - NVD_API_URL=${NVD_API_URL:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
       - LLM_ENDPOINT=${LLM_ENDPOINT:-http://ollama:11434}
       - LLM_MODEL=${LLM_MODEL:-phi3-vulfixx}
       - LLM_TIMEOUT=${LLM_TIMEOUT:-600}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.1-flash-lite}
       - GEMINI_API_VERSION=${GEMINI_API_VERSION:-v1beta}
       - GEMINI_RPM=${GEMINI_RPM:-15}
@@ -39,11 +49,19 @@ services:
       - GEMINI3FLASH_RPM=${GEMINI3FLASH_RPM:-5}
       - GEMINI3FLASH_RPD=${GEMINI3FLASH_RPD:-20}
       - LLM_DEBUG=${LLM_DEBUG:-false}
-      - MISTRAL_API_KEY=${MISTRAL_API_KEY}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
       - MISTRAL_MODEL=${MISTRAL_MODEL:-mistral-small-latest}
       - MISTRAL_ENDPOINT=${MISTRAL_ENDPOINT:-https://api.mistral.ai/v1}
-      - TRUSTED_PROXIES=${TRUSTED_PROXIES}
-      - WEBHOOK_SECRET=${WEBHOOK_SECRET}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-kilo-auto/free}
+      - OPENAI_ENDPOINT=${OPENAI_ENDPOINT:-}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      - ENABLE_CLOUDFLARE_PROXY=${ENABLE_CLOUDFLARE_PROXY:-false}
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:?WEBHOOK_SECRET is required}
+      - WEBHOOK_INCLUDE_USER_EMAIL=${WEBHOOK_INCLUDE_USER_EMAIL:-false}
+      - ALLOWED_WEB_PORTS=${ALLOWED_WEB_PORTS:-}
+      - EMAIL_DOMAIN_BLACKLIST=${EMAIL_DOMAIN_BLACKLIST:-}
+      - SENTRY_DSN=${SENTRY_DSN:-}
     depends_on:
       db:
         condition: service_healthy
@@ -101,4 +119,4 @@ services:
 volumes:
   pgdata:
 
-# Volumes are now bind-mounted to local directories
+# Volumes: pgdata is a named volume, redis and ollama use bind mounts to local directories.

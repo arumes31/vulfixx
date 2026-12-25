@@ -159,6 +159,19 @@ func TestLoadConfig(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "SMTPMailFrom placeholder from .env.example falls back to SMTPUser",
+			envs: map[string]string{
+				"APP_ENV":       "development",
+				"SMTP_USER":     "real@corp.test",
+				"SMTP_MAILFROM": "alerts@example.com",
+			},
+			checkConfig: func(t *testing.T, c Config) {
+				if c.SMTPMailFrom != "real@corp.test" {
+					t.Errorf("SMTPMailFrom = %v, want real@corp.test", c.SMTPMailFrom)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {

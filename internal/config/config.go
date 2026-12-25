@@ -119,7 +119,8 @@ func LoadConfig() error {
 	AppConfig.SMTPPort = port
 
 	AppConfig.SMTPMailFrom = getEnv("SMTP_MAILFROM", getEnv("SMTP_FROM", ""))
-	if AppConfig.SMTPMailFrom == "" {
+	// alerts@example.com was an active line in .env.example while compose did not forward it.
+	if AppConfig.SMTPMailFrom == "" || AppConfig.SMTPMailFrom == "alerts@example.com" {
 		AppConfig.SMTPMailFrom = AppConfig.SMTPUser
 	}
 
