@@ -1,11 +1,11 @@
 <div align="center">
 
-<picture>
+<p><picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
   <img src=".github/assets/banner-light.svg" width="100%" alt="Vulfixx: self-hosted CVE tracking and alerts">
-</picture>
+</picture></p>
 
-**New CVEs in. Only the alerts that match your rules out.**
+**Get only the CVE alerts that match your assets and rules.**
 
 [Quick start](#quick-start) · [Installation](#installation) · [Configuration](#configuration) · [Guide](guide/README.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/arumes31/vulfixx/issues)
 
@@ -16,41 +16,39 @@
 <details>
 <summary>Contents</summary>
 
-- [Features](#features)
-- [How it works](#how-it-works)
-- [Quick start](#quick-start)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Documentation](#documentation)
-- [Contributing](#contributing)
-- [Community and support](#community-and-support)
+[Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Installation](#installation) · [Configuration](#configuration) · [Documentation](#documentation) · [Contributing](#contributing) · [Community and support](#community-and-support) · [Star history](#star-history) · [License](#license)
 
 </details>
 
 ## Features
 
-<picture>
+<p><picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/features-dark.svg">
   <img src=".github/assets/features-light.svg" width="100%" alt="Feature overview: threat intel sync, asset matching, alert filters, email digests, webhooks and RSS, analyst views">
-</picture>
+</picture></p>
 
 <table>
-<tr><td width="50%"><b>Threat intelligence</b><br>Syncs the NVD, then adds CISA KEV, EPSS, OSV, GreyNoise, vendor advisories and public exploit counts from GitHub.</td>
-<td width="50%"><b>Alert filters</b><br>Rules you can read, such as <code>severity &gt; 8 &amp;&amp; epss &gt; 0.1</code> or <code>cisa = true</code>.</td></tr>
-<tr><td><b>Asset matching</b><br>Keywords link CVEs to the systems you run, each with a priority from P0 to P3.</td>
-<td><b>Delivery</b><br>Instant alerts, hourly or daily digests by email, Slack, Teams or signed webhook. Personal RSS feeds.</td></tr>
-<tr><td><b>Analyst workspace</b><br>Sort, filter, annotate and export CVEs. Teams, a live activity stream and an audit log.</td>
-<td><b>Hardened by default</b><br>TOTP for the administrator, secrets encrypted at rest, a non-root image with a read-only filesystem.</td></tr>
-<tr><td><b>Optional LLM</b><br>Fills in missing vendor and product names with local Ollama, Gemini, Mistral or an OpenAI-compatible API.</td>
-<td><b>Small footprint</b><br>One Go binary with PostgreSQL and Redis. Scripts, styles and fonts come from your server, not a CDN.</td></tr>
+<tr><td width="50%"><b>Threat intelligence</b><br>NVD, CISA KEV, EPSS, OSV, GreyNoise, vendor advisories and public exploit counts.</td>
+<td width="50%"><b>Asset matching</b><br>Keywords link CVEs to the systems you run, with priorities P0 to P3.</td></tr>
+<tr><td><b>Delivery</b><br>Instant alerts or digests by email, Slack, Teams and signed webhook. Personal RSS feeds.</td>
+<td><b>Analyst workspace</b><br>Sort, filter, annotate and export. Teams, live activity and an audit log.</td></tr>
+<tr><td><b>Hardened by default</b><br>Two-factor admin login, encrypted secrets, a non-root image with a read-only filesystem.</td>
+<td><b>Optional LLM</b><br>Ollama, Gemini, Mistral or an OpenAI-compatible API fills in missing vendor names.</td></tr>
 </table>
+
+You decide what is worth an alert with a one-line rule per monitor:
+
+```text
+severity > 8 && epss > 0.1
+cisa = true || buzz > 5
+```
 
 ## How it works
 
-<picture>
+<p><picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/how-it-works-dark.svg">
   <img src=".github/assets/how-it-works-light.svg" width="100%" alt="Workflow: sync NVD and vendor data, enrich with KEV, EPSS and OSV, match assets and filters, alert by email or webhook">
-</picture>
+</picture></p>
 
 Background workers sync new CVEs and enrich them. Each CVE is matched against your keywords and assets, then checked against your filter rule. Matches go out at once or in a digest, and every CVE stays searchable in the dashboard.
 
@@ -103,13 +101,13 @@ Keep a copy of `.env`: without `ENCRYPTION_KEY`, the stored TOTP secrets and web
 ```yaml
 services:
   app:
-    image: ghcr.io/arumes31/vulfixx:latest # see the tags below
+    image: ghcr.io/arumes31/vulfixx:latest
     ports:
-      - "127.0.0.1:8080:8080" # loopback only: put a TLS reverse proxy in front
-    read_only: true # the app writes nothing to disk
-  db: # PostgreSQL 18, data in the named volume "pgdata"
-  redis: # sessions, task queue and digests, data in ./data/redis
-  ollama: # optional local LLM, models in ./data/ollama
+      # loopback only: add a TLS proxy
+      - "127.0.0.1:8080:8080"
+  db:     # PostgreSQL 18, volume "pgdata"
+  redis:  # sessions and queue: ./data/redis
+  ollama: # local LLM: ./data/ollama
 ```
 
 The quick start runs it without Ollama. To add the local LLM, remove `LLM_PROVIDER=none` from `.env` and run `docker compose -f docker-compose.ghcr.yml up -d`.
@@ -120,10 +118,8 @@ The quick start runs it without Ollama. To add the local LLM, remove `LLM_PROVID
 docker run -d --name vulfixx --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1:8080:8080 --env-file .env \
-  -e DB_HOST=postgres.internal -e DB_PORT=5432 \
-  -e DB_USER=cveuser -e DB_NAME=cvetracker \
-  -e REDIS_URL=redis.internal:6379 \
-  ghcr.io/arumes31/vulfixx:latest
+  -e DB_HOST=postgres.internal -e DB_PORT=5432 -e DB_USER=cveuser -e DB_NAME=cvetracker \
+  -e REDIS_URL=redis.internal:6379 ghcr.io/arumes31/vulfixx:latest
 ```
 
 The database user must be allowed to create the `pg_trgm` extension. Do not pass a copy of `.env.example`: `--env-file` keeps its comments as part of the values.
@@ -139,8 +135,10 @@ Images are built for `linux/amd64` and `linux/arm64`. `docker buildx imagetools 
 **Update:** back up first, then pull and restart. Without Ollama, add `app` to the `pull` and to the `up -d`.
 
 ```sh
-docker compose -f docker-compose.ghcr.yml exec -T db pg_dump -U cveuser cvetracker | gzip > vulfixx-backup.sql.gz
-docker compose -f docker-compose.ghcr.yml pull && docker compose -f docker-compose.ghcr.yml up -d
+docker compose -f docker-compose.ghcr.yml exec -T db \
+  pg_dump -U cveuser cvetracker | gzip > vulfixx-backup.sql.gz
+docker compose -f docker-compose.ghcr.yml pull \
+  && docker compose -f docker-compose.ghcr.yml up -d
 ```
 
 <details>
@@ -192,7 +190,7 @@ DB_HOST=localhost DB_PORT=5432 DB_USER=cveuser DB_NAME=cvetracker REDIS_URL=loca
 
 ## Configuration
 
-Compose reads these variables from `.env`. The defaults are those of the GHCR Compose file.
+Compose reads these variables from `.env`. The quick start already sets every required one. The defaults are those of the GHCR Compose file.
 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
@@ -216,7 +214,6 @@ The app refuses to start with a placeholder from [.env.example](.env.example). T
 
 - [Features in detail](guide/README.md#ref-key-features) and [LLM extraction](guide/README.md#ref-optional-llm-extraction)
 - [Architecture](guide/README.md#ref-project-architecture), [project structure](guide/README.md#ref-project-structure), [security model and known limits](guide/README.md#ref-security)
-- [Development](guide/README.md#ref-development-workflow) and [testing](guide/README.md#ref-testing)
 
 ## Contributing
 
@@ -231,10 +228,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the checks, and follow
 
 ## Star history
 
-<picture>
+<p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=arumes31/vulfixx&amp;type=Date&amp;theme=dark">
   <img src="https://api.star-history.com/svg?repos=arumes31/vulfixx&amp;type=Date" alt="Star history of Vulfixx">
-</picture>
+</picture></p>
 
 ## License
 
@@ -249,4 +246,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the checks, and follow
 [badge-pkg]: https://img.shields.io/badge/GHCR-vulfixx-2496ed?style=flat-square&labelColor=black&logo=docker
 [pkg-link]: https://github.com/arumes31/vulfixx/pkgs/container/vulfixx
 [badge-stars]: https://img.shields.io/github/stars/arumes31/vulfixx?style=flat-square&labelColor=black&logo=github
-[stars-link]: https://github.com/arumes31/vulfixx/stargazers
+[stars-link]: https://github.com/arumes31/vulfixx
