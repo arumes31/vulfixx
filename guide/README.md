@@ -1,7 +1,7 @@
 [← Back to the README](../README.md)
 
 <p align="center">
-  <img src="../assets/readme/hero.svg?v=2" width="100%" alt="Vulfixx: CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter and goes out as email digests, webhooks and RSS feeds">
+  <img src="../assets/readme/hero.svg?v=3" width="100%" alt="Vulfixx: CVE data from NVD, CISA KEV, EPSS, OSV and GitHub passes through a boolean alert filter and goes out as email digests, webhooks and RSS feeds">
 </p>
 
 <p align="center">
@@ -32,29 +32,32 @@ You need [Docker](https://www.docker.com/get-started) with [Docker Compose](http
 ```bash
 git clone https://github.com/arumes31/vulfixx.git
 cd vulfixx
-cp .env.example .env   # then replace every placeholder, see below
-docker compose up --build
 ```
 
-Docker Compose reads `.env` and refuses to start until these variables are set. The application itself then rejects the example placeholders, so each one needs a real value:
+The [quick start](../README.md#quick-start) has a command that writes a complete `.env` with random keys. To write it by hand, copy `.env.example` to `.env` and replace every placeholder:
 
 | Variable | What to put there |
 |----------|-------------------|
 | `DB_PASSWORD` | The PostgreSQL password |
-| `ENCRYPTION_KEY` | A random 32-byte key for data encrypted at rest |
+| `ENCRYPTION_KEY` | A random string of any length for data encrypted at rest |
 | `SESSION_KEY` | A random 32-byte key for session signing |
-| `CSRF_KEY` | A random string of exactly 32 bytes |
+| `CSRF_KEY` | A random 32-byte key. The application does not detect the example value, so make sure to replace it |
 | `WEBHOOK_SECRET` | A random string used to sign outgoing webhooks |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Your SMTP server |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | The seeded administrator (TOTP is mandatory, base32 secret) |
 
-`openssl rand -base64 24` prints a 32-character value that fits each of the keys.
+`openssl rand -hex 32` prints a value that fits each of the keys. The 32-byte keys can be 64 hex characters, base64 of 32 bytes, or 32 plain characters. For the TOTP secret, use `LC_ALL=C tr -dc 'A-Z2-7' </dev/urandom | head -c 32`.
 
-Prefer the pre-built image from the GitHub Container Registry?
+`.env.example` selects cloud LLM providers. Without an API key, set `LLM_PROVIDER=none`, or `ollama` for the bundled local model.
+
+Start the published images, or build them from the checkout:
 
 ```bash
-docker compose -f docker-compose.ghcr.yml up
+docker compose -f docker-compose.ghcr.yml up -d   # images from the GitHub Container Registry
+docker compose up -d --build                      # images built from the checkout
 ```
+
+Add `app` to the end of either command to run without the Ollama container.
 
 The application is then available at `http://localhost:8080`. Cookies are `Secure` by default, so put a TLS-terminating reverse proxy in front (and set `TRUSTED_PROXIES`), or set `SECURE_COOKIE=false` for a local plain-HTTP test. All options are listed under [Configuration](#configuration).
 
@@ -63,14 +66,14 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 
 <a id="ref-threat-intelligence"></a>
 ### Threat intelligence
-- **NVD sync** with batch processing (200 CVEs per run) and automated 30-day refresh cycles for existing records.
+- **NVD sync** that saves its position and resumes after an interruption. OSV, GreyNoise and inTheWild data is refreshed after 30 days.
 - **CISA KEV** synchronization, including the `knownRansomwareCampaignUse` flag, plus a curated list that maps well-known ransomware campaigns and threat actors to CVEs.
 - **EPSS** exploit-prediction scores, **OSV** data and **GreyNoise** activity with stale-data detection.
 - **Vendor advisories** from CISA, Microsoft, Cisco, Red Hat, Ubuntu and more (RSS 1.0, 2.0 and Atom), stored only when they match a known CVE.
 - **Community signals**: Hacker News and Reddit discussions with a social heat score, and a GitHub "Buzz" meter for public PoCs.
 - **CPE-based vendor and product detection** with categories (application, OS, hardware), multi-product JSONB storage backed by a GIN index, and vendor-name normalization (`microsoft_corp` → `Microsoft`).
 - **CWE classification** with server-side name mapping for entries missing NVD metadata, and duplicate detection across sources.
-- **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [LLM Intelligence](#-llm-intelligence-optional)).
+- **Optional LLM extraction** of vendor, product and affected versions when NVD metadata is missing (see [Optional LLM extraction](#optional-llm-extraction)).
 
 <a id="ref-prioritization-and-alerting"></a>
 ### Prioritization and alerting
@@ -78,9 +81,10 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 - **Keywords** can list several products separated by commas; alerts, dashboard, CSV export and RSS all match each one.
 - **Asset-linked monitoring** that maps CVEs to your infrastructure via keywords, with P0–P3 priorities.
 - **Alert routing** to different channels by severity or risk profile.
-- **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts.
+- **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts. A CVE with a CVSS score of 9.0 or higher is sent at once.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
-- **Webhooks** (generic, Slack, Teams) require HTTPS destinations and do not follow redirects. They use SSRF/DNS protection and HMAC signatures, and token-authenticated personal **RSS feeds**.
+- **Webhooks** (generic, Slack, Teams) require HTTPS destinations and do not follow redirects. Destinations are checked against private address ranges, and generic webhooks carry an HMAC signature.
+- Personal **RSS feeds**, authenticated by a token in the URL that you can regenerate in the settings.
 - **Tiered quotas** for subscriptions and assets per user and team.
 
 <a id="ref-analyst-workspace"></a>
@@ -98,11 +102,11 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 <a id="ref-optional-llm-extraction"></a>
 ### Optional LLM extraction
 
-Vulfixx can use Large Language Models to fill in vendor, product and version data when official NVD metadata is missing or incomplete. This is especially useful for older CVEs or non-standard reports. `LLM_PROVIDER` accepts a comma-separated fallback chain, for example `gemini,mistral`.
+Vulfixx can use Large Language Models to fill in vendor, product and version data when official NVD metadata is missing or incomplete. This is especially useful for older CVEs or non-standard reports. `LLM_PROVIDER` accepts a comma-separated fallback chain, for example `gemini,mistral`. `none` turns extraction off; the built-in rules then detect vendor and product.
 
 **Local (Ollama)**
-By default, Vulfixx uses **Ollama** for private, local, and free CPU-based extraction.
-1. Start the services: `docker compose up -d`.
+The Compose files default to **Ollama** for private, local, and free CPU-based extraction.
+1. Remove `LLM_PROVIDER` from `.env` or set it to `ollama`, then start the services: `docker compose up -d`.
 2. On first start, the `ollama` container pulls `qwen2.5:3b` and builds the tuned extraction model from it. The model keeps the name `phi3-vulfixx` (the default `LLM_MODEL`) for configuration compatibility. Follow progress with `docker compose logs -f ollama`.
 3. The worker then automatically uses the local model for any CVE missing vendor/product data.
 
@@ -180,8 +184,8 @@ flowchart LR
 |------|------------|
 | Language | Go 1.27.5 |
 | HTTP | [chi](https://github.com/go-chi/chi) v5.5, `html/template`, [filippo.io/csrf](https://pkg.go.dev/filippo.io/csrf), [rs/cors](https://github.com/rs/cors), [ulule/limiter](https://github.com/ulule/limiter) |
-| Database | PostgreSQL 15 via [pgx](https://github.com/jackc/pgx) v5.11, migrations with Goose v3.29 |
-| Cache, sessions, queue | Redis 7, [gorilla/sessions](https://github.com/gorilla/sessions) with a Redis store, [Asynq](https://github.com/hibiken/asynq) v0.26 |
+| Database | PostgreSQL 18 via [pgx](https://github.com/jackc/pgx) v5.13, migrations with Goose v3.30 |
+| Cache, sessions, queue | Redis 8, [gorilla/sessions](https://github.com/gorilla/sessions) with a Redis store, [Asynq](https://github.com/hibiken/asynq) v0.26 |
 | Authentication | Argon2id (`golang.org/x/crypto`), TOTP ([pquerna/otp](https://github.com/pquerna/otp)) |
 | Frontend | Tailwind CSS v4.3 (built at image build time), vanilla JavaScript, Chart.js (vendored, no CDN) |
 | LLM (optional) | Ollama, Google Gemini (`google.golang.org/genai`), Mistral, any OpenAI-compatible endpoint |
@@ -196,7 +200,7 @@ flowchart LR
 cmd/
   cve-tracker/        main binary: web server and workers
   healthcheck/        container health probe
-  fetch_cves/, test_llms/, improve_llm/   LLM extraction benchmark tooling
+  fetch_cves/         downloads NVD records for the LLM extraction benchmark
 internal/
   auth/               registration, login, Argon2id, email change, admin seeding
   config/             environment configuration and validation
@@ -210,62 +214,73 @@ templates/            server-rendered HTML pages
 static/               built CSS, fonts, vendored JavaScript
 addons/ollama-init/   Ollama image that builds the tuned extraction model
 scripts/pre-push.sh   local lint and test run
-docs/                 integration notes and plans
+guide/                this reference
 ```
 
 <a id="ref-configuration"></a>
 ## Configuration
 
-The application is configured via environment variables, which `docker-compose.yml` reads from `.env`. Compose requires `DB_PASSWORD`, `ENCRYPTION_KEY`, `SESSION_KEY`, `CSRF_KEY`, `WEBHOOK_SECRET`, `SMTP_PASS`, `ADMIN_PASSWORD` and `ADMIN_TOTP_SECRET` in every `APP_ENV`; the defaults below apply to the remaining variables.
+The application is configured via environment variables, which Docker Compose reads from `.env`. Compose passes on only the variables listed in its `environment` section; add a line there for any other variable you need. The defaults below are those of the Compose files, or of the application where Compose sets none.
 
 <details>
 <summary><b>All application variables</b></summary>
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `DB_HOST` | PostgreSQL host | `db` |
-| `DB_PORT` | PostgreSQL port | `5432` |
-| `DB_USER` | PostgreSQL user | `cveuser` |
-| `DB_PASSWORD`| PostgreSQL password | `cvepass` |
-| `DB_NAME` | PostgreSQL database name | `cvetracker` |
-| `DB_SSLMODE` | PostgreSQL SSL mode (`disable`, `prefer`, `require`, `verify-full`) | `prefer` |
-| `REDIS_URL`| Redis connection URL | `redis:6379` |
-| `SMTP_HOST`| External SMTP server | `smtp.example.com` |
-| `SMTP_PORT`| SMTP server port | `587` |
-| `SMTP_USER`| SMTP username | `user@example.com` |
-| `SMTP_PASS`| SMTP password (required in production; no default in docker-compose) | `(empty)` |
-| `SMTP_MAILFROM`| Sender address for emails (defaults to `SMTP_USER`) | `alerts@example.com` |
-| `SESSION_KEY`| Session signing key | `supersecretkey...` |
-| `CSRF_KEY` | CSRF protection key (32 bytes) | `0123456789...` |
-| `ENCRYPTION_KEY` | Key for data encrypted at rest (TOTP secrets, encrypted config values). Required by Compose. Changing it invalidates stored TOTP secrets | `(empty)` |
-| `WEBHOOK_SECRET` | HMAC key for signing outgoing webhooks (`X-Vulfixx-Signature`, required by Compose) | `(empty)` |
-| `SECURE_COOKIE` | Secure cookie flag. Set `false` only for local plain-HTTP testing | `true` |
-| `BASE_URL` | Application base URL | `http://localhost:8080` |
-| `ADMIN_EMAIL`| Seed administrator email | `admin@example.com` |
-| `ADMIN_PASSWORD`| Seed administrator password | `change-me` |
-| `ADMIN_TOTP_SECRET`| Seed administrator TOTP secret (base32) | `YOUR_SECRET` |
-| `ADMIN_FORCE_RESET`| Overwrite the existing admin password/TOTP secret from the env on startup (seed values are otherwise only applied when the admin is first created) | `false` |
-| `NVD_API_KEY`| NIST NVD API Key (for higher rate limits) | `(empty)` |
-| `NVD_API_URL`| Custom NVD API endpoint (optional) | `https://...` |
-| `APP_ENV` | Application environment (`development`, `production`). `docker-compose.yml` now also defaults to `production`; set `development` explicitly for local work | `production` |
-| `PORT` | Application server port | `8080` |
-| `SENTRY_DSN` | Sentry DSN for error reporting | `(empty)` |
-| `LLM_PROVIDER`| LLM provider chain, comma-separated (`ollama`, `gemini`, `mistral`, `openai`) | `ollama` |
-| `LLM_ENDPOINT`| API endpoint for local LLM (Ollama) | `http://ollama:11434` |
-| `LLM_MODEL` | Model name for Ollama (e.g. `phi3-vulfixx`, `llama3`) | `phi3-vulfixx` |
-| `LLM_TIMEOUT` | Intelligence extraction timeout (seconds) | `600` |
-| `GEMINI_API_KEY`| API Key for Google Gemini provider | `(empty)` |
-| `GEMINI_MODEL` | Gemini model version | `gemini-3.1-flash-lite` |
-| `GEMINI_API_VERSION`| API version for Google Gemini provider (must be `v1beta` for structured output) | `v1beta` |
-| `GEMINI_RPM` | Free-tier requests-per-minute used to pace Gemini calls (raise for paid tiers / higher-limit models) | `15` |
-| `GEMINI_RPD` | Free-tier requests-per-day hard ceiling, tracked in Redis per UTC day (`0` disables; raise for paid tiers) | `500` |
-| `MISTRAL_API_KEY`| API Key for Mistral AI provider | `(empty)` |
-| `MISTRAL_MODEL` | Mistral model (e.g. `mistral-small-latest`) | `mistral-small-latest` |
-| `MISTRAL_ENDPOINT`| Mistral API base URL | `https://api.mistral.ai/v1` |
-| `OPENAI_API_KEY`| API Key for OpenAI Compatible provider | `(empty)` |
-| `OPENAI_MODEL` | Model name for OpenAI Compatible provider | `kilo-auto/free` |
-| `OPENAI_ENDPOINT`| Endpoint for OpenAI Compatible provider (required when `openai` is in `LLM_PROVIDER`) | `(empty)` |
-| `LLM_DEBUG` | Enable raw LLM prompt/response logging (`true`/`false`) | `false` |
+| Variable | Default | Required | Description |
+|----------|---------|----------|-------------|
+| **Database and Redis** | | | |
+| `DB_HOST`, `DB_PORT` | `db`, `5432` | Outside Compose | PostgreSQL host and port |
+| `DB_USER`, `DB_NAME` | `cveuser`, `cvetracker` | Outside Compose | PostgreSQL user and database |
+| `DB_PASSWORD` | none | Yes | PostgreSQL password |
+| `DB_SSLMODE` | `prefer` | No | `disable`, `prefer`, `require`, `verify-ca` or `verify-full` |
+| `DB_REPLICA_HOST` | none | No | Read replica. `DB_REPLICA_PORT`, `_USER`, `_PASSWORD` and `_NAME` default to the primary's values |
+| `REDIS_URL` | `redis:6379` | Outside Compose | `host:port`, or a `redis://` or `rediss://` URL |
+| `REDIS_PASSWORD` | none | No | Redis password, if it is not part of the URL |
+| `REDIS_SENTINEL_MASTER`, `REDIS_SENTINEL_ADDRS` | none | No | Use Redis Sentinel: master name and comma-separated addresses |
+| `REDIS_CLUSTER_ADDRS` | none | No | Use Redis Cluster: comma-separated addresses |
+| **Keys and accounts** | | | |
+| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Changing it makes stored values unreadable |
+| `SESSION_KEY` | none | Yes | Signs sessions, 32 bytes |
+| `CSRF_KEY` | none | Yes | CSRF protection key, 32 bytes |
+| `WEBHOOK_SECRET` | none | Yes | HMAC key for outgoing webhooks (`X-Vulfixx-Signature`) |
+| `ADMIN_EMAIL` | `admin@example.com` | Yes | Login of the seeded administrator, also gets the health alerts |
+| `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Password and base32 TOTP secret of the seeded administrator. Applied only when the account is created |
+| `ADMIN_FORCE_RESET` | `false` | No | `true` overwrites the password and TOTP secret of the existing administrator at startup. Remove it again afterwards |
+| **Web** | | | |
+| `APP_ENV` | `production` | No | `development` relaxes the checks, logs as text and at debug level. Local work only |
+| `PORT` | `8080` | No | Port the server listens on |
+| `BASE_URL` | `http://localhost:8080` | In production | Public address, used for links in mails, feeds and pages |
+| `SECURE_COOKIE` | `true` | No | `false` allows cookies over plain HTTP. Local tests only |
+| `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges whose forwarding headers are trusted |
+| `ENABLE_CLOUDFLARE_PROXY` | `false` | No | `true` reads the client address from `CF-Connecting-IP` when the request comes from a trusted proxy |
+| `ALLOWED_ORIGINS` | localhost and `BASE_URL` | No | Comma-separated CORS origins |
+| `SENTRY_DSN` | none | No | Sends errors to Sentry |
+| **Mail and webhooks** | | | |
+| `SMTP_HOST`, `SMTP_PORT` | `smtp.example.com`, `587` | For mail | SMTP server |
+| `SMTP_USER` | `user@example.com` | For mail | SMTP user |
+| `SMTP_PASS` | none | Yes | SMTP password. Must not be empty, even without mail |
+| `SMTP_MAILFROM` | value of `SMTP_USER` | No | Sender address |
+| `EMAIL_DOMAIN_BLACKLIST` | common disposable domains | No | Comma-separated mail domains that get no mail |
+| `ALLOWED_WEB_PORTS` | none | No | Webhook ports allowed in addition to 443, comma-separated |
+| `WEBHOOK_INCLUDE_USER_EMAIL` | `false` | No | `true` adds the user's address to generic webhook payloads |
+| **Data sources** | | | |
+| `NVD_API_KEY` | none | No | Raises the NVD limit from 5 to 50 requests per 30 seconds |
+| `NVD_API_URL`, `INTHEWILD_API_URL` | public endpoints | No | Alternative endpoints |
+| `GITHUB_TOKEN` | none | No | Raises the GitHub API limits for exploit counts and advisories |
+| **LLM extraction** | | | |
+| `LLM_PROVIDER` | `ollama` | No | Comma-separated chain of `gemini` (or `gemini31flashlite`), `gemini35flash`, `gemini3flash`, `mistral`, `openai` and `ollama`; `none` turns it off. The application default without Compose is `gemini31flashlite,mistral` |
+| `LLM_ENDPOINT`, `LLM_MODEL` | `http://ollama:11434`, `phi3-vulfixx` | No | Ollama server and model |
+| `LLM_TIMEOUT` | `600` | No | Seconds per extraction |
+| `LLM_DEBUG` | `false` | No | Logs raw prompts and responses |
+| `GEMINI_API_KEY` | none | For Gemini | Google AI Studio key |
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | No | Model of the `gemini` provider |
+| `GEMINI_API_VERSION` | `v1beta` | No | Must be `v1beta` for structured output |
+| `GEMINI_RPM`, `GEMINI_RPD` | `15`, `500` | No | Requests per minute and per UTC day. `0` per day turns the daily limit off |
+| `GEMINI35FLASH_MODEL`, `_RPM`, `_RPD` | `gemini-3.5-flash`, `5`, `20` | No | Same settings for the `gemini35flash` provider |
+| `GEMINI3FLASH_MODEL`, `_RPM`, `_RPD` | `gemini-3-flash-preview`, `5`, `20` | No | Same settings for the `gemini3flash` provider |
+| `MISTRAL_API_KEY` | none | For Mistral | Mistral key |
+| `MISTRAL_MODEL`, `MISTRAL_ENDPOINT` | `mistral-small-latest`, `https://api.mistral.ai/v1` | No | Mistral model and API address |
+| `OPENAI_ENDPOINT` | none | For `openai` | Base URL of an OpenAI-compatible API |
+| `OPENAI_MODEL`, `OPENAI_API_KEY` | `kilo-auto/free`, none | No | Model and optional key |
 
 </details>
 
@@ -278,19 +293,18 @@ The application is configured via environment variables, which `docker-compose.y
 | `OLLAMA_LOAD_TIMEOUT` | Max time allowed for model loading/ops | `600s` |
 | `OLLAMA_NUM_PARALLEL` | Concurrent request slots | `4` |
 | `OLLAMA_MAX_LOADED_MODELS` | Max models kept in memory | `1` |
-| `OLLAMA_DEBUG` | Enable verbose Ollama server logs | `1` |
 
-> **Placeholders are rejected.** Outside `APP_ENV=development` the application refuses to start while `DB_PASSWORD`, `SESSION_KEY`, `WEBHOOK_SECRET`, `ENCRYPTION_KEY`, `ADMIN_PASSWORD` or `ADMIN_TOTP_SECRET` still hold a value from `.env.example`.
+> **Placeholders are rejected.** Outside `APP_ENV=development` the application refuses to start while `DB_PASSWORD`, `SESSION_KEY`, `WEBHOOK_SECRET`, `ENCRYPTION_KEY`, `ADMIN_PASSWORD` or `ADMIN_TOTP_SECRET` still hold a value from `.env.example`. The example `CSRF_KEY` and `SMTP_PASS` are not detected.
 
 <a id="ref-development-workflow"></a>
 ## Development Workflow
 
-For local development you need [Go 1.27.5](https://go.dev/dl/) and Node.js for the Tailwind CSS build (`npm run build`, or `npm run watch`).
+For local development you need [Go 1.27.5](https://go.dev/dl/), or Docker to run the Go tools. Node.js is needed only when classes in `templates/` or `input.css` change: `npm ci`, then `npx tailwindcss -i ./input.css -o ./static/css/main.css --minify` rebuilds the stylesheet the pages load.
 
 1. Branch from `main`. Nothing is committed to `main` directly.
 2. Make the change with its tests and run `./scripts/pre-push.sh` (golangci-lint plus `go test -short ./...`).
 3. Open a pull request. CI (`.github/workflows/docker-build.yml`) runs lint, gosec, govulncheck, osv-scanner and the test suite with the race detector, then builds the image and scans it with Trivy. CodeQL, gitleaks, a licence check, a dead-code check and a dependency review run as separate workflows. Advisory AI reviews comment on the pull request.
-4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `ghcr.io/arumes31/vulfixx:latest`; tags `v*.*.*` publish a release image.
+4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `latest`, `edge` and `sha-<short>` for amd64 and arm64; tags `v*.*.*` publish `X.Y.Z` and `X.Y`.
 
 To run the CI pipeline locally with [act](https://github.com/nektos/act): `act`, or one job with `act -j test`.
 
@@ -343,7 +357,7 @@ What the application does to protect a deployment:
 - **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a nonce-based Content Security Policy, HSTS and the other standard security headers.
 - **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them.
 - **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are HMAC-signed (`X-Vulfixx-Signature`).
-- **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. `docker-compose.ghcr.yml` does not publish PostgreSQL or Redis on the host.
+- **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. The Compose files do not publish PostgreSQL or Redis on the host.
 - **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it.
 
 <a id="ref-audit-history"></a>
@@ -352,12 +366,12 @@ What the application does to protect a deployment:
 - **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, and six Go standard-library advisories (Go 1.27.5).
 - **April 2026**: static analysis (`gosec`), dependency scanning (`govulncheck`) and manual testing of the public surface. Fixed: tokens in URL paths, CSP nonces for inline scripts, SMTP header injection, SSRF checks in the sync workers.
 
-Known limits: the registration captcha is a plain arithmetic challenge and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL and cannot be rotated from the UI; with the bundled Compose files the application connects to PostgreSQL as the database superuser.
+Known limits: the registration captcha is a plain arithmetic challenge and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL, so regenerate it in the settings if the URL leaks; with the bundled Compose files the application connects to PostgreSQL as the database superuser.
 
 <a id="ref-contributing"></a>
 ## Contributing
 
-Contributions are welcome. Open an issue first for larger changes, then follow the [Development Workflow](#development-workflow) and the [Coding Standards](#coding-standards). Good files to read before writing code:
+Contributions are welcome. [CONTRIBUTING.md](../CONTRIBUTING.md) has the short version. Open an issue first for larger changes, then follow the [Development Workflow](#development-workflow) and the [Coding Standards](#coding-standards). Good files to read before writing code:
 
 - a handler with ownership checks and JSON plus form responses: [`internal/web/subscription_handlers.go`](../internal/web/subscription_handlers.go)
 - a sync worker with a transaction, a size-limited fetch and a Redis lock: [`internal/worker/sync_cisa.go`](../internal/worker/sync_cisa.go)
