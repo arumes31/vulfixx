@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"cve-tracker/internal/security"
 	"encoding/base64"
@@ -118,7 +119,8 @@ func LoadConfig() error {
 	}
 	AppConfig.SMTPPort = port
 
-	AppConfig.SMTPMailFrom = getEnv("SMTP_MAILFROM", getEnv("SMTP_FROM", ""))
+	// compose sets SMTP_MAILFROM to "" when .env has no value for it.
+	AppConfig.SMTPMailFrom = cmp.Or(getEnv("SMTP_MAILFROM", ""), getEnv("SMTP_FROM", ""))
 	// alerts@example.com was an active line in .env.example while compose did not forward it.
 	if AppConfig.SMTPMailFrom == "" || AppConfig.SMTPMailFrom == "alerts@example.com" {
 		AppConfig.SMTPMailFrom = AppConfig.SMTPUser

@@ -160,6 +160,20 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "SMTP_FROM is used when compose passes an empty SMTP_MAILFROM",
+			envs: map[string]string{
+				"APP_ENV":       "development",
+				"SMTP_USER":     "default@example.com",
+				"SMTP_MAILFROM": "",
+				"SMTP_FROM":     "sender@corp.test",
+			},
+			checkConfig: func(t *testing.T, c Config) {
+				if c.SMTPMailFrom != "sender@corp.test" {
+					t.Errorf("SMTPMailFrom = %v, want sender@corp.test", c.SMTPMailFrom)
+				}
+			},
+		},
+		{
 			name: "SMTPMailFrom placeholder from .env.example falls back to SMTPUser",
 			envs: map[string]string{
 				"APP_ENV":       "development",
