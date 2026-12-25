@@ -425,6 +425,10 @@ type PublicDashboardData struct {
 	CanScroll       bool           `json:"can_scroll"`
 }
 
+// incompleteCacheTime is how long a page with a failed query is cached: short, so it recovers
+// soon, but not zero, because then every visitor would run the failing queries again.
+const incompleteCacheTime = 30 * time.Second
+
 func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	isAJAX := r.URL.Query().Get("ajax") == "true"
 	if a.tryServePublicDashboardFromCache(w, r, isAJAX) {
@@ -454,13 +458,22 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderData := a.preparePublicDashboardRenderData(r, filters, metrics, cves, stats)
+	cacheFor := 5 * time.Minute
+	if metricsErr != nil || err != nil {
+		cacheFor = incompleteCacheTime
+	}
 	if !isAJAX {
 		// Only the full page shows the trending marquee.
-		renderData["Trending"] = a.getTrendingCVEs(r)
+		trending, err := a.getTrendingCVEs(r)
+		if err != nil {
+			log.Printf("Error querying trending CVEs: %v", err)
+			cacheFor = incompleteCacheTime
+		}
+		renderData["Trending"] = trending
 	}
 
-	if metricsErr == nil && err == nil && (r.URL.RawQuery == "" || r.URL.RawQuery == "page=1") {
-		a.savePublicDashboardToCache(r.Context(), filters, metrics, cves, stats, renderData)
+	if r.URL.RawQuery == "" || r.URL.RawQuery == "page=1" {
+		a.savePublicDashboardToCache(r.Context(), filters, metrics, cves, stats, renderData, cacheFor)
 	}
 
 	if isScroll {
@@ -483,7 +496,7 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	a.RenderTemplate(w, r, "public_dashboard.html", renderData)
 }
 
-func (a *App) getTrendingCVEs(r *http.Request) []models.CVE {
+func (a *App) getTrendingCVEs(r *http.Request) ([]models.CVE, error) {
 	rows, err := a.Pool.Query(r.Context(), `
 		SELECT 
 			c.id, c.cve_id, c.description, COALESCE(c.cvss_score, 0), c.vector_string, c.cisa_kev, 
@@ -496,8 +509,7 @@ func (a *App) getTrendingCVEs(r *http.Request) []models.CVE {
 		ORDER BY c.github_poc_count DESC, c.epss_score DESC, c.published_date DESC NULLS LAST, c.id DESC LIMIT 100
 	`)
 	if err != nil {
-		log.Printf("Error querying trending CVEs: %v", err)
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -510,7 +522,7 @@ func (a *App) getTrendingCVEs(r *http.Request) []models.CVE {
 		}
 		cves = append(cves, c)
 	}
-	return cves
+	return cves, rows.Err()
 }
 
 func (a *App) CVEDetailHandler(w http.ResponseWriter, r *http.Request) {
@@ -1281,14 +1293,7 @@ func (a *App) fetchPublicDashboardCVEs(ctx context.Context, filters publicDashbo
 func (a *App) fetchPublicDashboardStats(ctx context.Context, whereClause string, args []any) publicDashboardStats {
 	var stats publicDashboardStats
 	if whereClause == " WHERE (1=1) " {
-		statsJSON, err := a.getOrRefreshGlobalStats(ctx)
-		if err == nil {
-			stats.severityCounts = statsJSON.SeverityCounts
-			stats.topCWEs = statsJSON.TopCWEs
-			stats.epssDist = statsJSON.EpssDist
-			return stats
-		}
-		// Fallback to local memory cache if database query fails
+		// fetchPublicDashboardMetrics has just refreshed these, or keeps the last good values.
 		statsCache.RLock()
 		stats.severityCounts = statsCache.severityCounts
 		stats.topCWEs = statsCache.topCWEs
@@ -1431,7 +1436,7 @@ func (a *App) preparePublicDashboardRenderData(r *http.Request, filters publicDa
 	}
 }
 
-func (a *App) savePublicDashboardToCache(ctx context.Context, filters publicDashboardFilters, metrics publicDashboardMetrics, cves []models.CVE, stats publicDashboardStats, renderData map[string]interface{}) {
+func (a *App) savePublicDashboardToCache(ctx context.Context, filters publicDashboardFilters, metrics publicDashboardMetrics, cves []models.CVE, stats publicDashboardStats, renderData map[string]interface{}, cacheFor time.Duration) {
 	cacheKey := "public_dashboard_default_v2"
 	totalPages := (metrics.totalItems + filters.pageSize - 1) / filters.pageSize
 	if totalPages < 1 {
@@ -1474,7 +1479,7 @@ func (a *App) savePublicDashboardToCache(ctx context.Context, filters publicDash
 		if a.Redis == nil {
 			slog.Warn("cachePublicDashboardData: Redis is nil, skipping cache set")
 		} else {
-			_ = a.Redis.Set(ctx, cacheKey, jsonData, 5*time.Minute).Err()
+			_ = a.Redis.Set(ctx, cacheKey, jsonData, cacheFor).Err()
 		}
 	}
 }

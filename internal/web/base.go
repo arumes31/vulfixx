@@ -468,7 +468,7 @@ func (a *App) getOrRefreshGlobalStats(ctx context.Context) (GlobalCVEStatsJSON, 
 	}
 
 	var topCWEs []CWEStat
-	rowsCwe, _ := a.Pool.Query(ctx, `
+	rowsCwe, err := a.Pool.Query(ctx, `
 		SELECT cwe_id, COALESCE(MAX(cwe_name), 'Unknown'), COUNT(*) as cnt 
 		FROM cves 
 		WHERE cwe_id IS NOT NULL AND cwe_id != '' 
@@ -476,15 +476,19 @@ func (a *App) getOrRefreshGlobalStats(ctx context.Context) (GlobalCVEStatsJSON, 
 		ORDER BY cnt DESC 
 		LIMIT 15
 	`)
-	if rowsCwe != nil {
-		for rowsCwe.Next() {
-			var s CWEStat
-			if err := rowsCwe.Scan(&s.ID, &s.Name, &s.Count); err == nil {
-				s.Name = models.GetCWEName(s.ID, s.Name)
-				topCWEs = append(topCWEs, s)
-			}
+	if err != nil {
+		return statsJSON, err
+	}
+	for rowsCwe.Next() {
+		var s CWEStat
+		if err := rowsCwe.Scan(&s.ID, &s.Name, &s.Count); err == nil {
+			s.Name = models.GetCWEName(s.ID, s.Name)
+			topCWEs = append(topCWEs, s)
 		}
-		rowsCwe.Close()
+	}
+	rowsCwe.Close()
+	if err := rowsCwe.Err(); err != nil {
+		return statsJSON, err
 	}
 
 	now := time.Now()

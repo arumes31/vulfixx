@@ -77,13 +77,20 @@ func TestPublicDashboardHandler_DefaultView_CacheMiss(t *testing.T) {
 	}
 }
 
-func TestPublicDashboardHandler_FailedQueryIsNotCached(t *testing.T) {
+// A page with a failed query is cached only briefly, and each query runs once.
+func TestPublicDashboardHandler_FailedQueryIsCachedBriefly(t *testing.T) {
 	timeout := errors.New("statement timeout")
 	for _, tt := range []struct {
-		name       string
-		stats, cve error
-		cached     int64
-	}{{"ok", nil, nil, 1}, {"statistics fail", timeout, nil, 0}, {"list fails", nil, timeout, 0}} {
+		name                         string
+		counts, cwes, list, trending error
+		want                         time.Duration
+	}{
+		{"ok", nil, nil, nil, nil, 5 * time.Minute},
+		{"counts fail", timeout, nil, nil, nil, incompleteCacheTime},
+		{"CWEs fail", nil, timeout, nil, nil, incompleteCacheTime},
+		{"list fails", nil, nil, timeout, nil, incompleteCacheTime},
+		{"trending fails", nil, nil, nil, timeout, incompleteCacheTime},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, err := db.SetupTestDB()
 			if err != nil {
@@ -91,15 +98,19 @@ func TestPublicDashboardHandler_FailedQueryIsNotCached(t *testing.T) {
 			}
 			defer mock.Close()
 			app := setupTestApp(t, mock)
-			if tt.stats == nil {
-				app.Redis.Set(t.Context(), "vulfixx:dashboard_stats", `{"total": 5, "epss_dist": [1, 1, 1, 2]}`, time.Minute)
+			failing := func(err error) *pgxmock.Rows { return pgxmock.NewRows([]string{"id"}).RowError(0, err) }
+			counts := mock.ExpectQuery("SELECT COUNT.* FROM cves")
+			if tt.counts != nil {
+				counts.WillReturnError(tt.counts)
+			} else {
+				counts.WillReturnRows(pgxmock.NewRows(make([]string, 12)).AddRow(5, 0, 0, 0, 0, 0, 0, 5, 5, 0, 0, 0))
+				mock.ExpectQuery("SELECT cwe_id").WillReturnRows(failing(tt.cwes))
 			}
-			mock.MatchExpectationsInOrder(false)
-			mock.ExpectQuery("SELECT.*ORDER BY.*OFFSET").WithArgs(20, 0).
-				WillReturnRows(pgxmock.NewRows([]string{"id"}).RowError(0, tt.cve))
+			mock.ExpectQuery("SELECT.*ORDER BY.*OFFSET").WithArgs(20, 0).WillReturnRows(failing(tt.list))
+			mock.ExpectQuery("SELECT.*WHERE c.cisa_kev = true OR").WillReturnRows(failing(tt.trending))
 			app.PublicDashboardHandler(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
-			if n := app.Redis.Exists(t.Context(), "public_dashboard_default_v2").Val(); n != tt.cached {
-				t.Errorf("cached = %d, want %d", n, tt.cached)
+			if got := app.Redis.TTL(t.Context(), "public_dashboard_default_v2").Val(); got != tt.want {
+				t.Errorf("cached for %v, want %v", got, tt.want)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Error(err)
