@@ -14,7 +14,6 @@ var cveRegex = regexp.MustCompile(`CVE-\d{4}-\d+`)
 
 const (
 	VendorFortiGuard = "fortiguard"
-	VendorCisco      = "cisco"
 	VendorRedHat     = "redhat"
 )
 
@@ -119,36 +118,6 @@ type CVE struct {
 	UpdatedDate   time.Time `json:"updated_date"`
 	CreatedAt     time.Time `json:"created_at"`
 	Priority      string    `json:"priority"`
-}
-
-// GetVendorAdvisory returns the advisory data for a specific vendor from VendorAdvisories.
-// Returns nil if no advisory exists for the given vendor.
-func (c *CVE) GetVendorAdvisory(vendor string) map[string]interface{} {
-	if c.VendorAdvisories == nil {
-		return nil
-	}
-	data, ok := c.VendorAdvisories[vendor]
-	if !ok {
-		return nil
-	}
-	result, ok := data.(map[string]interface{})
-	if !ok {
-		return nil
-	}
-	return result
-}
-
-// SetVendorAdvisory sets the advisory data for a specific vendor in VendorAdvisories.
-func (c *CVE) SetVendorAdvisory(vendor string, advisory map[string]interface{}) {
-	if c.VendorAdvisories == nil {
-		c.VendorAdvisories = make(JSONBMap)
-	}
-	c.VendorAdvisories[vendor] = advisory
-}
-
-// HasVendorAdvisory checks if any vendor advisory data exists.
-func (c *CVE) HasVendorAdvisory() bool {
-	return len(c.VendorAdvisories) > 0
 }
 
 type CVEConfigurations []CVEConfiguration
