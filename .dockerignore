@@ -1,21 +1,14 @@
-.git
-node_modules
-coverage
-data
-cve-tracker
-cve-tracker.exe
-*.out
-.Jules
-.qodo
-.swarm
-scratch
-logs
-*.diff
-*.log
-.env
-.env.*
-!.env.example
-*.ps1
-*.exe
-graphify-out
-bench_results
+# Allowlist: only what the Dockerfile builds from. Keeps secrets, dumps and docs out of the
+# build context, and edits to them (or to tests) do not invalidate the build cache.
+*
+!go.mod
+!go.sum
+!package.json
+!package-lock.json
+!input.css
+!tailwind.config.js
+!cmd
+!internal
+!static
+!templates
+**/*_test.go
