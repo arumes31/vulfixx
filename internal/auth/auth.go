@@ -95,9 +95,9 @@ func Register(ctx context.Context, email, password string) (string, error) {
 // owner of the mailbox must not activate an account whose password they did not choose.
 func VerifyEmail(ctx context.Context, token, password string) error {
 	// A link is valid for 7 days from when it was issued (registration or last resend).
-	const byToken = " WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'"
+	const validLink = " WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'"
 	var hash string
-	err := db.Pool.QueryRow(ctx, "SELECT password_hash FROM users"+byToken, token).Scan(&hash)
+	err := db.Pool.QueryRow(ctx, "SELECT password_hash FROM users"+validLink, token).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("invalid or expired token")
 	}
@@ -108,7 +108,7 @@ func VerifyEmail(ctx context.Context, token, password string) error {
 		return ErrWrongPassword
 	}
 	// A registration since the check above has replaced the token, so this matches no row then.
-	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL"+byToken, token)
+	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL"+validLink, token)
 	if err != nil {
 		return err
 	}

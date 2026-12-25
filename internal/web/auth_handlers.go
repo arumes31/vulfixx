@@ -642,14 +642,15 @@ func (a *App) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	if userID, ok := getSessionInt(session.Values["user_id"]); ok {
-		a.untrackSession(r.Context(), userID, session.ID)
-	}
 	session.Options.MaxAge = -1
 	if err := session.Save(r, w); err != nil {
 		log.Printf("Error saving session: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
+	}
+	// Only now: a session that could not be deleted must stay revocable.
+	if userID, ok := getSessionInt(session.Values["user_id"]); ok {
+		a.untrackSession(r.Context(), userID, session.ID)
 	}
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
