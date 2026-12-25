@@ -59,7 +59,7 @@ docker compose up -d --build                      # images built from the checko
 
 Add `app` to the end of either command to run without the Ollama container.
 
-The application is then available at `http://localhost:8080`. Cookies are `Secure` by default, so put a TLS-terminating reverse proxy in front (and set `TRUSTED_PROXIES`), or set `SECURE_COOKIE=false` for a local plain-HTTP test. All options are listed under [Configuration](#configuration).
+The application is then available at `http://localhost:8080`. Cookies are `Secure` by default. Chrome accepts them on `http://localhost`; for any other address, put a TLS-terminating reverse proxy in front (and set `TRUSTED_PROXIES`), or set `SECURE_COOKIE=false` for a local plain-HTTP test. All options are listed under [Configuration](#configuration).
 
 <a id="ref-key-features"></a>
 ## Key Features
