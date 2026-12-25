@@ -16,10 +16,12 @@ Changes since the end of November 2026.
 - CVEs that CISA adds to KEV trigger alerts. ([#1115])
 - `/favicon.ico`, and versioned URLs for static files so a new release never runs with old styles or scripts. ([#1147])
 - Health checks for PostgreSQL and Redis in the Compose files. The app waits for both. ([#1135])
+- Signed build provenance for the published images. Images are scanned before they are pushed.
 - Contribution guide, code of conduct, issue forms and this changelog.
 
 ### Changed
 
+- **Upgrade note:** the Compose files now pass on every setting documented in `.env.example`. Lines in your `.env` that had no effect so far become active, for example `SECURE_COOKIE`, `NVD_API_KEY`, `SMTP_MAILFROM`, `DB_SSLMODE` and `ADMIN_FORCE_RESET`. Check them before you update; the bundled PostgreSQL has no TLS, so `DB_SSLMODE` must stay `prefer` or `disable`.
 - **Upgrade note:** the Compose files use PostgreSQL 18 and Redis 8. An existing `pgdata` volume is upgraded in place at the first start, so back it up first. ([#1135])
 - **Upgrade note:** webhooks need a direct HTTPS address. Redirects are not followed. ([#1141])
 - **Upgrade note:** the app refuses to start while a secret still has its value from `.env.example`. ([#1129])
@@ -50,6 +52,10 @@ Changes since the end of November 2026.
 
 ### Security
 
+- The client address is read correctly behind proxies that add their own `X-Forwarded-For` line, such as HAProxy.
+- Webhooks to IPv6 addresses outside the global unicast range are refused.
+- Request bodies are limited to 1 MiB.
+- The access log no longer contains feed and email link tokens.
 - Bounded memory use of `regex:` filters and size limits for JSON bodies. ([#1129])
 - TOTP secrets are encrypted at rest, and setup codes cannot be replayed at login. ([#1129], [#1138])
 - Rate limits for every application route and for password and TOTP checks in the settings. ([#1129])
