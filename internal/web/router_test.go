@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"cve-tracker/internal/config"
 	"cve-tracker/internal/db"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/pashagolub/pgxmock/v6"
 )
 
@@ -196,5 +198,30 @@ func TestRoutes_LimitsRequestBody(t *testing.T) {
 				t.Errorf("status %d, body %q, want %q", rr.Code, rr.Body.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestRoutes_AccessLogOmitsTokens(t *testing.T) {
+	var logged bytes.Buffer
+	oldLogger := middleware.DefaultLogger
+	middleware.DefaultLogger = middleware.RequestLogger(&middleware.DefaultLogFormatter{Logger: log.New(&logged, "", 0), NoColor: true})
+	defer func() { middleware.DefaultLogger = oldLogger }()
+
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create pgxmock: %v", err)
+	}
+	defer mock.Close()
+	handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
+	if err != nil {
+		t.Fatalf("failed to construct routes: %v", err)
+	}
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/feed?q=x&token=s3cret", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/healthz?q=kept", nil))
+
+	got := logged.String()
+	if strings.Contains(got, "s3cret") || !strings.Contains(got, "/feed ") || !strings.Contains(got, "/healthz?q=kept") {
+		t.Errorf("access log = %q, want the token removed and other queries kept", got)
 	}
 }

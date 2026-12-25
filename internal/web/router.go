@@ -22,6 +22,15 @@ const maxRequestBody = 1 << 20
 func (app *App) Routes(cfg *config.Config) (http.Handler, error) {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	// The access log prints RequestURI: keep the tokens of feed URLs and emailed links out of it.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Has("token") {
+				r.RequestURI = r.URL.EscapedPath()
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	// Deliberately NOT middleware.RealIP. It rewrites r.RemoteAddr from X-Forwarded-For
 	// with no trusted-proxy check at all, which is why chi deprecated it. Running it
 	// ahead of ProxyMiddleware fully defeated that middleware: ProxyMiddleware decides
