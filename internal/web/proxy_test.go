@@ -82,3 +82,24 @@ func TestProxyMiddleware(t *testing.T) {
 		})
 	}
 }
+
+// HAProxy's "option forwardfor" appends a second X-Forwarded-For line instead of
+// extending the client's, so the first line alone is attacker-controlled.
+func TestProxyMiddleware_RepeatedForwardedForHeader(t *testing.T) {
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8")
+
+	app := &App{}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.5:1234"
+	req.Header.Add("X-Forwarded-For", "8.8.8.8")
+	req.Header.Add("X-Forwarded-For", "203.0.113.1")
+
+	var got string
+	app.ProxyMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = app.GetClientIP(r)
+	})).ServeHTTP(httptest.NewRecorder(), req)
+
+	if got != "203.0.113.1" {
+		t.Errorf("client IP = %q, want the address the proxy added", got)
+	}
+}
