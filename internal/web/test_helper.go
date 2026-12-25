@@ -103,7 +103,6 @@ func (m *MockMailer) SendEmail(to, subject, body string) error {
 
 func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 	t.Helper()
-	t.Setenv("GO_ENV", "test")
 	// Locate the templates/ directory
 	if dir := findTemplatesDir(); dir == "" {
 		t.Fatalf("could not find templates directory")
@@ -121,6 +120,7 @@ func setupTestApp(t *testing.T, mock pgxmock.PgxPoolIface) *App {
 
 	app := NewApp(mock, redisClient, sessions.NewCookieStore([]byte("test-secret")), &MockMailer{})
 	app.AsynqClient = asynqClient
+	app.captchaOperand = func() int { return 5 }
 	app.TemplateMu.Lock()
 	app.TemplateMap = getSharedTemplates(app)
 	app.TemplateMu.Unlock()

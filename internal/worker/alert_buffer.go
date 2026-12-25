@@ -576,7 +576,7 @@ func (w *Worker) deliverDigest(ctx context.Context, userID int, items []digestIt
 			// Generic webhooks are machine consumers: one signed event per CVE.
 			for _, i := range d.items {
 				it := items[i]
-				sent, errMsg := w.sendGenericWebhook(ctx, d.target, &it.alert.CVE, it.alert.AssetName, it.alert.Email)
+				sent, errMsg := w.sendGenericWebhook(ctx, userID, d.target, &it.alert.CVE, it.alert.AssetName, it.alert.Email)
 				w.logDelivery(userID, it.sub.ID, it.alert.CVE.ID, "webhook", sent, errMsg)
 				if !sent {
 					failed[i] = append(failed[i], "webhook")

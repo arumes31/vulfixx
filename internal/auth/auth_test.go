@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"errors"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestEmailCaseInsensitive(t *testing.T) {
 	ctx := context.Background()
 
 	mock.ExpectExec("INSERT INTO users").
-		WithArgs("user@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WithArgs("user@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 	if _, err := Register(ctx, " User@Example.COM ", "password123"); err != nil {
 		t.Fatalf("register: %v", err)
@@ -38,7 +39,7 @@ func TestEmailCaseInsensitive(t *testing.T) {
 	}
 
 	mock.ExpectExec("INSERT INTO users").
-		WithArgs("admin@example.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+		WithArgs("admin@example.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 	if err := InitAdmin(ctx, "Admin@Example.com", "adminpass", "secret"); err != nil {
 		t.Fatalf("init admin: %v", err)
@@ -60,7 +61,7 @@ func TestAuthMock(t *testing.T) {
 
 	// Test Register
 	mock.ExpectExec("INSERT INTO users").
-		WithArgs("test@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WithArgs("test@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	token, err := Register(ctx, "test@example.com", "password")
@@ -74,16 +75,16 @@ func TestAuthMock(t *testing.T) {
 		t.Fatalf("failed to hash password: %v", err)
 	}
 	mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").
-		WithArgs(token).
+		WithArgs(security.HashToken(token)).
 		WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hashedPassword))
 	if err := VerifyEmail(ctx, token, "not-the-password"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("VerifyEmail with a wrong password = %v, want ErrWrongPassword", err)
 	}
 	mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").
-		WithArgs(token).
+		WithArgs(security.HashToken(token)).
 		WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hashedPassword))
 	mock.ExpectExec("UPDATE users SET is_email_verified = TRUE").
-		WithArgs(token).
+		WithArgs(security.HashToken(token)).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	if err := VerifyEmail(ctx, token, "password"); err != nil {
 		t.Fatalf("Failed to verify email: %v", err)
@@ -116,7 +117,7 @@ func TestAuthMock(t *testing.T) {
 
 	// Test InitAdmin
 	mock.ExpectExec("INSERT INTO users").
-		WithArgs("admin@example.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+		WithArgs("admin@example.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 	err = InitAdmin(ctx, "admin@example.com", "adminpass", "secret")
 	if err != nil {
@@ -150,9 +151,9 @@ func TestEmailChangeFlow(t *testing.T) {
 	// ConfirmEmailChange (Old Token)
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT user_id, new_email, old_email_confirmed, new_email_confirmed").
-		WithArgs(oldToken).
+		WithArgs(security.HashToken(oldToken)).
 		WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-			AddRow(1, "new@example.com", false, false, oldToken, newToken))
+			AddRow(1, "new@example.com", false, false, security.HashToken(oldToken), security.HashToken(newToken)))
 	mock.ExpectExec("UPDATE email_change_requests SET old_email_confirmed = TRUE").
 		WithArgs(1).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -167,9 +168,9 @@ func TestEmailChangeFlow(t *testing.T) {
 	// ConfirmEmailChange (New Token)
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT user_id, new_email, old_email_confirmed, new_email_confirmed").
-		WithArgs(newToken).
+		WithArgs(security.HashToken(newToken)).
 		WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-			AddRow(1, "new@example.com", true, false, oldToken, newToken))
+			AddRow(1, "new@example.com", true, false, security.HashToken(oldToken), security.HashToken(newToken)))
 	mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").
 		WithArgs(1).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -198,7 +199,7 @@ func TestAuthErrors(t *testing.T) {
 	t.Run("RegisterDBFail", func(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
-		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnError(errors.New("db fail"))
+		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnError(errors.New("db fail"))
 		_, err := Register(ctx, "fail@example.com", "password123")
 		// Only a duplicate email is a conflict; anything else is a real failure.
 		if err == nil || errors.Is(err, ErrConflict) {
@@ -212,7 +213,7 @@ func TestAuthErrors(t *testing.T) {
 	t.Run("RegisterDuplicate", func(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
-		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		mock.ExpectExec("INSERT INTO users").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 			WillReturnError(&pgconn.PgError{Code: "23505"})
 		if _, err := Register(ctx, "dup@example.com", "password123"); !errors.Is(err, ErrConflict) {
 			t.Errorf("expected ErrConflict on unique violation, got %v", err)
@@ -222,7 +223,7 @@ func TestAuthErrors(t *testing.T) {
 	t.Run("VerifyEmailInvalidToken", func(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
-		mock.ExpectQuery("SELECT password_hash FROM users").WithArgs("bad").WillReturnError(pgx.ErrNoRows)
+		mock.ExpectQuery("SELECT password_hash FROM users").WithArgs(security.HashToken("bad")).WillReturnError(pgx.ErrNoRows)
 		err := VerifyEmail(ctx, "bad", "password")
 		if err == nil || err.Error() != "invalid or expired token" {
 			t.Errorf("expected invalid token error, got %v", err)
@@ -382,9 +383,9 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		defer mock.Close()
 		mock.ExpectBegin()
 		// Test using new_email_token instead of old
-		mock.ExpectQuery("SELECT user_id").WithArgs("newtok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("newtok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, false, "oldtok", "newtok"))
+				AddRow(1, "new@test.com", false, false, security.HashToken("oldtok"), security.HashToken("newtok")))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").
 			WithArgs(1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -400,9 +401,9 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("tok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("tok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, false, "tok", "other"))
+				AddRow(1, "new@test.com", false, false, security.HashToken("tok"), security.HashToken("other")))
 		mock.ExpectExec("UPDATE email_change_requests").WithArgs(1).WillReturnError(errors.New("exec fail"))
 		mock.ExpectRollback()
 		_, _, _, err := ConfirmEmailChange(ctx, "tok")
@@ -415,7 +416,7 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("bad").WillReturnError(errors.New("no row"))
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("bad")).WillReturnError(errors.New("no row"))
 		mock.ExpectRollback()
 		_, _, _, err := ConfirmEmailChange(ctx, "bad")
 		if err == nil {
@@ -427,9 +428,9 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("tok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("tok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, false, "tok", "other"))
+				AddRow(1, "new@test.com", false, false, security.HashToken("tok"), security.HashToken("other")))
 		mock.ExpectExec("UPDATE email_change_requests").WithArgs(1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectCommit().WillReturnError(errors.New("commit fail"))
 		mock.ExpectRollback()
@@ -443,9 +444,9 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("tok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("tok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", true, false, "other", "tok"))
+				AddRow(1, "new@test.com", true, false, security.HashToken("other"), security.HashToken("tok")))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").WithArgs(1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("UPDATE users SET email = \\$1").WithArgs("new@test.com", 1).WillReturnError(errors.New("update user fail"))
 		mock.ExpectRollback()
@@ -459,9 +460,9 @@ func TestConfirmEmailChangeMore(t *testing.T) {
 		mock, _ := db.SetupTestDB()
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("tok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("tok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", true, false, "other", "tok"))
+				AddRow(1, "new@test.com", true, false, security.HashToken("other"), security.HashToken("tok")))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").WithArgs(1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("UPDATE users SET email = \\$1").WithArgs("new@test.com", 1).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("DELETE FROM email_change_requests").WithArgs(1).WillReturnError(errors.New("delete request fail"))
@@ -484,9 +485,9 @@ func TestExtraCoverage(t *testing.T) {
 		defer mock.Close()
 		mock.ExpectBegin()
 		// token="newtok", old_email_token="oldtok" => isOldToken=false
-		mock.ExpectQuery("SELECT user_id").WithArgs("newtok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("newtok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, false, "oldtok", "newtok"))
+				AddRow(1, "new@test.com", false, false, security.HashToken("oldtok"), security.HashToken("newtok")))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").
 			WithArgs(1).
 			WillReturnError(errors.New("else exec fail"))
@@ -506,9 +507,9 @@ func TestExtraCoverage(t *testing.T) {
 		mock.ExpectBegin()
 		// token="oldtok", old_email_token="oldtok" => isOldToken=true
 		// new_email_confirmed=true in DB so it enters final block
-		mock.ExpectQuery("SELECT user_id").WithArgs("oldtok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("oldtok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, true, "oldtok", "newtok"))
+				AddRow(1, "new@test.com", false, true, security.HashToken("oldtok"), security.HashToken("newtok")))
 		mock.ExpectExec("UPDATE email_change_requests SET old_email_confirmed = TRUE").
 			WithArgs(1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -531,9 +532,9 @@ func TestExtraCoverage(t *testing.T) {
 		mock.ExpectBegin()
 		// token="oldtok", old_email_token="oldtok" => isOldToken=true
 		// new_email_confirmed=true in DB so it enters final block
-		mock.ExpectQuery("SELECT user_id").WithArgs("oldtok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("oldtok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", false, true, "oldtok", "newtok"))
+				AddRow(1, "new@test.com", false, true, security.HashToken("oldtok"), security.HashToken("newtok")))
 		mock.ExpectExec("UPDATE email_change_requests SET old_email_confirmed = TRUE").
 			WithArgs(1).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -557,9 +558,9 @@ func TestExtraCoverage(t *testing.T) {
 		}
 		defer mock.Close()
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id").WithArgs("oldtok").
+		mock.ExpectQuery("SELECT user_id").WithArgs(security.HashToken("oldtok")).
 			WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-				AddRow(1, "new@test.com", true, true, "oldtok", "newtok"))
+				AddRow(1, "new@test.com", true, true, security.HashToken("oldtok"), security.HashToken("newtok")))
 		// isOldToken=true. It will call UPDATE email_change_requests.
 		mock.ExpectExec("UPDATE email_change_requests SET old_email_confirmed = TRUE").
 			WithArgs(1).
@@ -609,7 +610,7 @@ func TestExtraCoverage(t *testing.T) {
 		}
 		defer mock.Close()
 		mock.ExpectExec("INSERT INTO users").
-			WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+			WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg(), pgxmock.AnyArg()).
 			WillReturnError(errors.New("init admin db fail"))
 		err = InitAdmin(ctx, "admin@test.com", "password", "secret")
 		if err == nil || err.Error() != "init admin db fail" {

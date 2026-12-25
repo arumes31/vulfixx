@@ -33,8 +33,8 @@ func TestRSSFeedHandler(t *testing.T) {
 
 	t.Run("Success", func(t *testing.T) {
 		token := "rss-token-123"
-		mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token = \\$1").
-			WithArgs(token).
+		mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token_hash = \\$1").
+			WithArgs(security.HashToken(token)).
 			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 
 		mock.ExpectQuery("(?is)SELECT DISTINCT c.cve_id, c.description, c.cvss_score, c.published_date").
@@ -60,8 +60,8 @@ func TestRSSFeedHandler(t *testing.T) {
 
 	t.Run("InvalidToken", func(t *testing.T) {
 		token := "invalid"
-		mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token = \\$1").
-			WithArgs(token).
+		mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token_hash = \\$1").
+			WithArgs(security.HashToken(token)).
 			WillReturnError(pgx.ErrNoRows)
 
 		req, _ := http.NewRequest("GET", "/feed?token="+token, nil)
@@ -635,7 +635,7 @@ func TestKeywordMatching_SplitsCommaSeparatedKeywords(t *testing.T) {
 	setSessionUser(t, app, req, 1, false)
 	app.ExportCVEsHandler(httptest.NewRecorder(), req)
 
-	mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token").WithArgs("tok").
+	mock.ExpectQuery("SELECT id FROM users WHERE rss_feed_token_hash").WithArgs(security.HashToken("tok")).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 	mock.ExpectQuery(`(?s)SELECT DISTINCT c.cve_id.*`+split).
 		WithArgs(1, 0.0, "").

@@ -2,6 +2,7 @@ package web
 
 import (
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -149,7 +150,7 @@ func TestCreateTeamHandler(t *testing.T) {
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("New Team", pgxmock.AnyArg()).
+					WithArgs("New Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(1, 1).
@@ -174,7 +175,7 @@ func TestCreateTeamHandler(t *testing.T) {
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("Existing Team", pgxmock.AnyArg()).
+					WithArgs("Existing Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnError(&pgconn.PgError{Code: "23505"})
 				mock.ExpectRollback()
 			},
@@ -204,7 +205,7 @@ func TestCreateTeamHandler(t *testing.T) {
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("New Team", pgxmock.AnyArg()).
+					WithArgs("New Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnError(fmt.Errorf("insert error"))
 				mock.ExpectRollback()
 			},
@@ -223,7 +224,7 @@ func TestCreateTeamHandler(t *testing.T) {
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("New Team", pgxmock.AnyArg()).
+					WithArgs("New Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(1, 1).
@@ -245,7 +246,7 @@ func TestCreateTeamHandler(t *testing.T) {
 				mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM team_members").WithArgs(1).
 					WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
 				mock.ExpectQuery("INSERT INTO teams").
-					WithArgs("New Team", pgxmock.AnyArg()).
+					WithArgs("New Team", pgxmock.AnyArg(), pgxmock.AnyArg()).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(1))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(1, 1).
@@ -332,8 +333,8 @@ func TestJoinTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
-					WithArgs("wrong").
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code_hash = .* FOR SHARE").
+					WithArgs(security.HashToken("wrong")).
 					WillReturnError(fmt.Errorf("not found"))
 				mock.ExpectRollback()
 			},
@@ -347,8 +348,8 @@ func TestJoinTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
-					WithArgs("abc").
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code_hash = .* FOR SHARE").
+					WithArgs(security.HashToken("abc")).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
@@ -368,8 +369,8 @@ func TestJoinTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
-					WithArgs("abc").
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code_hash = .* FOR SHARE").
+					WithArgs(security.HashToken("abc")).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
@@ -386,8 +387,8 @@ func TestJoinTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
-				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code = .* FOR SHARE").
-					WithArgs("abc").
+				mock.ExpectQuery("SELECT id FROM teams WHERE invite_code_hash = .* FOR SHARE").
+					WithArgs(security.HashToken("abc")).
 					WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(10))
 				mock.ExpectExec("INSERT INTO team_members").
 					WithArgs(10, 1).
@@ -793,8 +794,8 @@ func TestChangeTeamAccess(t *testing.T) {
 	const rotate, remove = "/teams/invite/rotate", "/teams/members/remove"
 	expectRotate := func(mock pgxmock.PgxPoolIface, rows int64) {
 		mock.ExpectBegin()
-		mock.ExpectExec("UPDATE teams SET invite_code = \\$1 WHERE id = \\$2 AND EXISTS .* role = 'owner'").
-			WithArgs(pgxmock.AnyArg(), 7, 1).WillReturnResult(pgxmock.NewResult("UPDATE", rows))
+		mock.ExpectExec("UPDATE teams SET invite_code = \\$1, invite_code_hash = \\$2 WHERE id = \\$3 AND EXISTS .* role = 'owner'").
+			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), 7, 1).WillReturnResult(pgxmock.NewResult("UPDATE", rows))
 	}
 	expectLog := func(mock pgxmock.PgxPoolIface, activity string) {
 		mock.ExpectCommit()

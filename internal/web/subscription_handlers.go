@@ -471,7 +471,7 @@ func (a *App) RSSFeedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var userID int
-	err := a.Pool.QueryRow(r.Context(), "SELECT id FROM users WHERE rss_feed_token = $1", token).Scan(&userID)
+	err := a.Pool.QueryRow(r.Context(), "SELECT id FROM users WHERE rss_feed_token_hash = $1", security.HashToken(token)).Scan(&userID)
 	if err != nil {
 		http.Error(w, "Invalid token", http.StatusUnauthorized)
 		return

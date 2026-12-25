@@ -61,7 +61,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 		form.Add("password_confirm", password)
 		form.Add("captcha", "10") // CaptchaHandler in test returns 5+5=10
 
-		mock.ExpectExec("INSERT INTO users").WithArgs(email, pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		mock.ExpectExec("INSERT INTO users").WithArgs(email, pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 		resp, err := client.PostForm(ts.URL+"/register", form)
 		if err != nil {

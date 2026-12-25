@@ -23,7 +23,7 @@ func TestWebhookSSRF_Vulnerabilities(t *testing.T) {
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
 
 	t.Run("BlocksNonStandardPort", func(t *testing.T) {
-		success, err := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), 7, ts.URL, cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected non-standard port to be blocked, but it succeeded")
 		} else {
@@ -33,7 +33,7 @@ func TestWebhookSSRF_Vulnerabilities(t *testing.T) {
 
 	t.Run("BlocksPrivateIPOnStandardPort", func(t *testing.T) {
 		// We use a loopback address on the standard HTTPS port
-		success, err := w.sendGenericWebhook(context.Background(), "https://127.0.0.1:443", cve, "Asset", "test@example.com")
+		success, err := w.sendGenericWebhook(context.Background(), 7, "https://127.0.0.1:443", cve, "Asset", "test@example.com")
 		if success {
 			t.Errorf("Expected private IP to be blocked on port 80, but it succeeded")
 		} else {
@@ -72,7 +72,7 @@ func TestWebhookSSRF_Redirects(t *testing.T) {
 	w := &Worker{webhookTransport: redirectServer.Client().Transport, WebhookSecret: "test_secret"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", Description: "Test", CVSSScore: 5.0}
 
-	success, err := w.sendGenericWebhook(context.Background(), redirectServer.URL, cve, "Asset", "test@example.com")
+	success, err := w.sendGenericWebhook(context.Background(), 7, redirectServer.URL, cve, "Asset", "test@example.com")
 
 	if success || !initialCalled.Load() || !strings.Contains(err, "redirect blocked") {
 		t.Errorf("redirect delivery = (%v, %q), want first delivery and a rejected redirect", success, err)

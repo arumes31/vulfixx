@@ -1,7 +1,9 @@
 package web
 
 import (
+	"cve-tracker/internal/config"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -123,7 +125,7 @@ func TestUI_CVEDetailStructure(t *testing.T) {
 
 	mock.ExpectQuery("(?is)SELECT cve_id FROM cves.*WHERE published_date <").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"cve_id"}).AddRow("CVE-2024-1233"))
 	mock.ExpectQuery("(?is)SELECT cve_id FROM cves.*WHERE published_date >").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"cve_id"}).AddRow("CVE-2024-1235"))
-	mock.ExpectQuery("(?is)SELECT a.name.*FROM assets").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"name", "keywords"}).AddRow("Server1", []string{"linux"}))
+	mock.ExpectQuery("(?is)SELECT a.name.*FROM assets").WithArgs(1, false).WillReturnRows(pgxmock.NewRows([]string{"name", "keywords"}).AddRow("Server1", []string{"linux"}))
 
 	expectBaseQueries(mock, 1)
 
@@ -153,6 +155,10 @@ func TestUI_CVEDetailStructure(t *testing.T) {
 }
 
 func TestUI_SettingsPageStructure(t *testing.T) {
+	t.Setenv("ENCRYPTION_KEY", "test-key")
+	oldSecret := config.AppConfig.WebhookSecret
+	config.AppConfig.WebhookSecret = "master-secret"
+	defer func() { config.AppConfig.WebhookSecret = oldSecret }()
 	mock, err := db.SetupTestDB()
 	if err != nil {
 		t.Fatalf("failed to setup mock db: %v", err)
@@ -166,7 +172,7 @@ func TestUI_SettingsPageStructure(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"email", "is_totp_enabled"}).AddRow("test@example.com", false))
 	mock.ExpectQuery("(?is)SELECT COALESCE\\(rss_feed_token, ''\\) FROM users WHERE id =").
 		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"rss_feed_token"}).AddRow("feedtok"))
+		WillReturnRows(pgxmock.NewRows([]string{"rss_feed_token"}).AddRow(security.SealSecret("feedtok")))
 
 	expectBaseQueries(mock, 1)
 
@@ -194,6 +200,15 @@ func TestUI_SettingsPageStructure(t *testing.T) {
 	t.Run("ShowsFeedURL", func(t *testing.T) {
 		if v, _ := doc.Find("#feed_url").Attr("value"); !strings.HasSuffix(v, "/feed?token=feedtok") {
 			t.Errorf("feed URL = %q, want it to end in /feed?token=feedtok", v)
+		}
+	})
+
+	t.Run("ShowsOwnWebhookKey", func(t *testing.T) {
+		if v, _ := doc.Find("#webhook_key").Attr("value"); v != security.WebhookKey("master-secret", 1) {
+			t.Errorf("webhook key = %q", v)
+		}
+		if strings.Contains(rr.Body.String(), "master-secret") {
+			t.Error("the page shows WEBHOOK_SECRET itself")
 		}
 	})
 

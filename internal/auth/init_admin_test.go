@@ -18,7 +18,7 @@ func TestInitAdmin_SeedDoesNotOverwriteCredentials(t *testing.T) {
 	defer mock.Close()
 
 	mock.ExpectExec(`(?s)ON CONFLICT \(email\) DO UPDATE SET\s+is_admin = TRUE,\s+totp_secret = CASE`).
-		WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+		WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 0))
 
 	if err := InitAdmin(context.Background(), "admin@test.com", "password", "secret"); err != nil {
@@ -37,7 +37,7 @@ func TestInitAdminWithReset_OverwritesCredentials(t *testing.T) {
 	defer mock.Close()
 
 	mock.ExpectExec(`(?s)ON CONFLICT \(email\) DO UPDATE SET\s+password_hash = EXCLUDED.password_hash`).
-		WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg()).
+		WithArgs("admin@test.com", pgxmock.AnyArg(), "secret", pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	if err := InitAdminWithReset(context.Background(), "admin@test.com", "password", "secret", true); err != nil {

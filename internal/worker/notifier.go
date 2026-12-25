@@ -107,7 +107,9 @@ func (w *Worker) deliverAlert(ctx context.Context, sub models.UserSubscription, 
 				return w.sendEmailAlert(email, cve, sev, color, acknowledgeToken, muteToken, baseURL), ""
 			})
 		case "webhook":
-			run(channel, func() (bool, string) { return w.sendGenericWebhook(ctx, sub.WebhookURL, cve, assetName, email) })
+			run(channel, func() (bool, string) {
+				return w.sendGenericWebhook(ctx, sub.UserID, sub.WebhookURL, cve, assetName, email)
+			})
 		case "slack":
 			run(channel, func() (bool, string) {
 				return w.sendSlackAlert(ctx, sub.SlackWebhookURL, cve, assetName, color, acknowledgeToken, baseURL)
@@ -409,7 +411,7 @@ func (w *Worker) sendEmailAlert(email string, cve *models.CVE, sev, color, ackno
 	return err == nil
 }
 
-func (w *Worker) sendGenericWebhook(ctx context.Context, webhookURL string, cve *models.CVE, asset, email string) (bool, string) {
+func (w *Worker) sendGenericWebhook(ctx context.Context, userID int, webhookURL string, cve *models.CVE, asset, email string) (bool, string) {
 	if _, err := security.ParseWebhookURL(webhookURL); err != nil {
 		return false, err.Error()
 	}
@@ -438,12 +440,12 @@ func (w *Worker) sendGenericWebhook(ctx context.Context, webhookURL string, cve 
 	req.Header.Set("Content-Type", "application/json")
 
 	// Webhook Signing (Item 10)
-	secret := w.WebhookSecret
-	if secret == "" {
+	key := security.WebhookKey(w.WebhookSecret, userID)
+	if key == "" {
 		return false, "missing WebhookSecret"
 	}
 	timestamp := fmt.Sprintf("%d", time.Now().Unix())
-	mac := hmac.New(sha256.New, []byte(secret))
+	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(timestamp + "." + string(payload)))
 	signature := hex.EncodeToString(mac.Sum(nil))
 

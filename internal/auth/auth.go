@@ -73,9 +73,9 @@ func Register(ctx context.Context, email, password string) (string, error) {
 	// An unverified row is taken over by the newest registration: otherwise anyone
 	// could park an unverified account on someone else's address and the real
 	// owner (the only one who receives the mail) could never register.
-	res, err := db.Pool.Exec(ctx, `INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)
+	res, err := db.Pool.Exec(ctx, `INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token, rss_feed_token_hash) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, email_verify_token = EXCLUDED.email_verify_token, created_at = NOW(), last_verification_resend_at = NULL
-		WHERE users.is_email_verified = FALSE`, email, hashedPassword, token, rssToken)
+		WHERE users.is_email_verified = FALSE`, email, hashedPassword, security.HashToken(token), security.SealSecret(rssToken), security.HashToken(rssToken))
 	if err == nil && res.RowsAffected() == 0 {
 		return "", ErrConflict
 	}
@@ -96,8 +96,9 @@ func Register(ctx context.Context, email, password string) (string, error) {
 func VerifyEmail(ctx context.Context, token, password string) error {
 	// A link is valid for 7 days from when it was issued (registration or last resend).
 	const validLink = " WHERE email_verify_token = $1 AND COALESCE(last_verification_resend_at, created_at) > NOW() - INTERVAL '7 days'"
+	tokenHash := security.HashToken(token)
 	var hash string
-	err := db.Pool.QueryRow(ctx, "SELECT password_hash FROM users"+validLink, token).Scan(&hash)
+	err := db.Pool.QueryRow(ctx, "SELECT password_hash FROM users"+validLink, tokenHash).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("invalid or expired token")
 	}
@@ -108,7 +109,7 @@ func VerifyEmail(ctx context.Context, token, password string) error {
 		return ErrWrongPassword
 	}
 	// A registration since the check above has replaced the token, so this matches no row then.
-	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL"+validLink, token)
+	res, err := db.Pool.Exec(ctx, "UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL"+validLink, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -123,7 +124,7 @@ func VerifyEmail(ctx context.Context, token, password string) error {
 const userByEmailOrder = "WHERE lower(email) = $1 ORDER BY (email = $2) DESC, id LIMIT 1"
 
 // ResendVerificationToken rotates the verification token and returns
-// (userID, newToken, oldToken, oldLastResend, error). The caller passes userID
+// (userID, newToken, oldToken, oldLastResend, error). oldToken is the stored hash. The caller passes userID
 // and the old* values to RollbackResend if the downstream email send fails.
 func ResendVerificationToken(ctx context.Context, email string) (int, string, string, *time.Time, error) {
 	typed := strings.TrimSpace(email)
@@ -172,7 +173,7 @@ func ResendVerificationToken(ctx context.Context, email string) (int, string, st
 		    verification_resend_count = verification_resend_count + 1, 
 		    last_verification_resend_at = CURRENT_TIMESTAMP 
 		WHERE id = $2
-	`, newToken, userID)
+	`, security.HashToken(newToken), userID)
 	if err != nil {
 		slog.Error("Error updating verification token", "email", security.MaskEmail(email), "error", err)
 		return 0, "", "", nil, errors.New(genericMsg)
@@ -270,22 +271,22 @@ func InitAdminWithReset(ctx context.Context, email, password, totpSecret string,
 	if forceReset {
 		slog.Warn("ADMIN_FORCE_RESET is set: overwriting admin password and TOTP secret from environment")
 		_, err = db.Pool.Exec(ctx, `
-			INSERT INTO users (email, password_hash, is_email_verified, is_admin, totp_secret, is_totp_enabled, rss_feed_token)
-			VALUES ($1, $2, TRUE, TRUE, $3, TRUE, $4)
+			INSERT INTO users (email, password_hash, is_email_verified, is_admin, totp_secret, is_totp_enabled, rss_feed_token, rss_feed_token_hash)
+			VALUES ($1, $2, TRUE, TRUE, $3, TRUE, $4, $5)
 			ON CONFLICT (email) DO UPDATE SET
 				password_hash = EXCLUDED.password_hash,
 				is_admin = TRUE,
 				totp_secret = EXCLUDED.totp_secret,
 				is_totp_enabled = TRUE
-		`, email, hashedPassword, totpSecret, rssToken)
+		`, email, hashedPassword, totpSecret, security.SealSecret(rssToken), security.HashToken(rssToken))
 		return err
 	}
 
 	// Seed only: keep the existing password and an already-enrolled TOTP
 	// secret, but still guarantee the account is an admin with 2FA enforced.
 	_, err = db.Pool.Exec(ctx, `
-		INSERT INTO users (email, password_hash, is_email_verified, is_admin, totp_secret, is_totp_enabled, rss_feed_token)
-		VALUES ($1, $2, TRUE, TRUE, $3, TRUE, $4)
+		INSERT INTO users (email, password_hash, is_email_verified, is_admin, totp_secret, is_totp_enabled, rss_feed_token, rss_feed_token_hash)
+		VALUES ($1, $2, TRUE, TRUE, $3, TRUE, $4, $5)
 		ON CONFLICT (email) DO UPDATE SET
 			is_admin = TRUE,
 			totp_secret = CASE
@@ -293,7 +294,7 @@ func InitAdminWithReset(ctx context.Context, email, password, totpSecret string,
 				ELSE EXCLUDED.totp_secret
 			END,
 			is_totp_enabled = TRUE
-	`, email, hashedPassword, totpSecret, rssToken)
+	`, email, hashedPassword, totpSecret, security.SealSecret(rssToken), security.HashToken(rssToken))
 
 	return err
 }
@@ -367,7 +368,7 @@ func RequestEmailChange(ctx context.Context, userID int, newEmail string) (strin
 			old_email_confirmed = FALSE,
 			new_email_confirmed = FALSE,
 			created_at = CURRENT_TIMESTAMP
-	`, userID, NormalizeEmail(newEmail), oldToken, newToken)
+	`, userID, NormalizeEmail(newEmail), security.HashToken(oldToken), security.HashToken(newToken))
 
 	return oldToken, newToken, err
 }
@@ -383,6 +384,7 @@ func ConfirmEmailChange(ctx context.Context, token string) (bool, string, int, e
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	tokenHash := security.HashToken(token)
 	// Lock the row and fetch all fields in one query, with TTL check
 	var userID int
 	var newEmail string
@@ -396,14 +398,14 @@ func ConfirmEmailChange(ctx context.Context, token string) (bool, string, int, e
 		WHERE (old_email_token = $1 OR new_email_token = $1)
 		  AND created_at > NOW() - INTERVAL '24 hours'
 		FOR UPDATE
-	`, token).Scan(&userID, &newEmail, &oldConfirmed, &newConfirmed, &oldEmailToken, &newEmailToken)
+	`, tokenHash).Scan(&userID, &newEmail, &oldConfirmed, &newConfirmed, &oldEmailToken, &newEmailToken)
 
 	if err != nil {
 		return false, "", 0, fmt.Errorf("invalid or expired token: %w", err)
 	}
 
 	// Determine which token was used
-	isOldToken := (oldEmailToken == token)
+	isOldToken := (oldEmailToken == tokenHash)
 
 	if isOldToken {
 		oldConfirmed = true
@@ -441,11 +443,29 @@ func ConfirmEmailChange(ctx context.Context, token string) (bool, string, int, e
 	return false, "", userID, nil
 }
 
-// EncryptLegacyTOTPSecrets seals TOTP secrets that were stored in plaintext by
-// versions before encryption at rest. It runs at startup and is a no-op once
-// every row is sealed, or when ENCRYPTION_KEY is unset.
-func EncryptLegacyTOTPSecrets(ctx context.Context) error {
-	rows, err := db.Pool.Query(ctx, "SELECT id, totp_secret FROM users WHERE COALESCE(totp_secret, '') <> '' AND totp_secret NOT LIKE 'enc:v1:%'")
+// legacySecrets are the columns sealed at rest that older versions filled with plaintext.
+var legacySecrets = []struct{ query, update string }{
+	{"SELECT id, totp_secret FROM users WHERE COALESCE(totp_secret, '') <> '' AND totp_secret NOT LIKE 'enc:v1:%'",
+		"UPDATE users SET totp_secret = $1 WHERE id = $2 AND totp_secret = $3"},
+	{"SELECT id, rss_feed_token FROM users WHERE COALESCE(rss_feed_token, '') <> '' AND rss_feed_token NOT LIKE 'enc:v1:%'",
+		"UPDATE users SET rss_feed_token = $1 WHERE id = $2 AND rss_feed_token = $3"},
+	{"SELECT id, invite_code FROM teams WHERE invite_code NOT LIKE 'enc:v1:%'",
+		"UPDATE teams SET invite_code = $1 WHERE id = $2 AND invite_code = $3"},
+}
+
+// EncryptLegacySecrets seals the values that older versions stored in plaintext. It runs
+// at startup and is a no-op once every row is sealed, or when ENCRYPTION_KEY is unset.
+func EncryptLegacySecrets(ctx context.Context) error {
+	for _, column := range legacySecrets {
+		if err := encryptLegacyColumn(ctx, column.query, column.update); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func encryptLegacyColumn(ctx context.Context, query, update string) error {
+	rows, err := db.Pool.Query(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -468,8 +488,8 @@ func EncryptLegacyTOTPSecrets(ctx context.Context) error {
 		if !security.IsSealed(sealed) {
 			return nil // no key configured: nothing to do
 		}
-		// Guarded on the old value so a concurrent re-enrolment is not overwritten.
-		if _, err := db.Pool.Exec(ctx, "UPDATE users SET totp_secret = $1 WHERE id = $2 AND totp_secret = $3", sealed, id, secret); err != nil {
+		// Guarded on the old value so a concurrent change is not overwritten.
+		if _, err := db.Pool.Exec(ctx, update, sealed, id, secret); err != nil {
 			return err
 		}
 	}

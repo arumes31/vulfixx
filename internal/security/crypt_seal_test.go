@@ -23,3 +23,16 @@ func TestSealSecret(t *testing.T) {
 		t.Errorf("without a key the value is stored as-is, got %q", got)
 	}
 }
+
+func TestWebhookKey(t *testing.T) {
+	key := WebhookKey("master", 1)
+	if len(key) != 64 || key != WebhookKey("master", 1) {
+		t.Errorf("key must be 64 hex characters and stable, got %q", key)
+	}
+	if key == WebhookKey("master", 2) || key == WebhookKey("other", 1) {
+		t.Error("another user or another secret must give another key")
+	}
+	if WebhookKey("", 1) != "" {
+		t.Error("without WEBHOOK_SECRET there is no key")
+	}
+}

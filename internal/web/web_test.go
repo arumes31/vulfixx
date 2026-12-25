@@ -39,9 +39,6 @@ func TestWebEndpointsCoverage(t *testing.T) {
 	defer mock.Close()
 	db.Pool = mock
 
-	// Set GO_ENV=test for predictable captcha
-	t.Setenv("GO_ENV", "test")
-
 	ts, _, client := setupTestServer(t, mock)
 	t.Cleanup(ts.Close)
 
@@ -54,15 +51,15 @@ func TestWebEndpointsCoverage(t *testing.T) {
 	_ = resCap.Body.Close()
 
 	// User Registration
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token) VALUES ($1, $2, $3, $4)")).
-		WithArgs("web_test2@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO users (email, password_hash, email_verify_token, rss_feed_token, rss_feed_token_hash) VALUES ($1, $2, $3, $4, $5)")).
+		WithArgs("web_test2@example.com", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	formReg := url.Values{
 		"email":            {"web_test2@example.com"},
 		"password":         {"password123"},
 		"password_confirm": {"password123"},
-		"captcha":          {"10"}, // Fixed value for GO_ENV=test
+		"captcha":          {"10"}, // setupTestApp fixes both numbers to 5
 	}
 	resReg, err := client.PostForm(ts.URL+"/register", formReg)
 	if err != nil || resReg.StatusCode != http.StatusOK {

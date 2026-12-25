@@ -1,12 +1,15 @@
 package web
 
 import (
+	"cve-tracker/internal/config"
 	"cve-tracker/internal/db"
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,7 +38,7 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	expectedHeaders := map[string]string{
 		"X-Content-Type-Options":    "nosniff",
 		"X-Frame-Options":           "DENY",
-		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+		"Strict-Transport-Security": "max-age=31536000",
 		"Referrer-Policy":           "strict-origin-when-cross-origin",
 		"X-XSS-Protection":          "1; mode=block",
 	}
@@ -45,8 +48,53 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 			t.Errorf("handler returned wrong header %s: got %v want %v", key, value, expectedValue)
 		}
 	}
-	if rr.Header().Get("Content-Security-Policy") == "" {
-		t.Error("expected header Content-Security-Policy to be set")
+	if csp := rr.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "style-src 'self';") || strings.Contains(csp, "unsafe") {
+		t.Errorf("CSP must not allow inline styles or scripts: %s", csp)
+	}
+}
+
+// The CSP blocks style elements and attributes without any visible error, so no page may use them.
+func TestTemplatesHaveNoInlineStyles(t *testing.T) {
+	pages, err := filepath.Glob(filepath.Join(findTemplatesDir(), "*.html"))
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("no templates found: %v", err)
+	}
+	inline := regexp.MustCompile(`(?i)<style|\sstyle\s*=`)
+	for _, page := range pages {
+		src, err := os.ReadFile(page) // #nosec G304 -- test reads the repository's own templates
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := inline.FindString(string(src)); m != "" {
+			t.Errorf("%s contains %q: put the rule into input.css", filepath.Base(page), m)
+		}
+	}
+}
+
+func TestCORSOnlyForListedOrigins(t *testing.T) {
+	for _, tt := range []struct{ allowed, origin, want string }{
+		{"", "http://localhost:8080", ""},
+		{"", "https://evil.example", ""},
+		{"https://a.example, https://b.example", "https://b.example", "https://b.example"},
+		{"https://a.example", "http://localhost:8080", ""},
+	} {
+		t.Setenv("ALLOWED_ORIGINS", tt.allowed)
+		mock, err := db.SetupTestDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Origin", tt.origin)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if got := rr.Header().Get("Access-Control-Allow-Origin"); got != tt.want {
+			t.Errorf("ALLOWED_ORIGINS=%q, origin %s: Access-Control-Allow-Origin = %q, want %q", tt.allowed, tt.origin, got, tt.want)
+		}
+		mock.Close()
 	}
 }
 

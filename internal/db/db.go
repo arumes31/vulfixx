@@ -24,6 +24,7 @@ type DBPool interface {
 
 var (
 	Pool         DBPool
+	WebPool      DBPool // web requests: statements end after webStatementTimeout
 	ReplicaPool  DBPool
 	dbRetryCount = 15
 	dbRetryDelay = 1 * time.Second
@@ -31,6 +32,10 @@ var (
 		return pgxpool.NewWithConfig(ctx, config)
 	}
 )
+
+// webStatementTimeout is below the 60s a request may take, so an expensive public filter
+// cannot hold a connection for long. Sync jobs use Pool and have no such limit.
+const webStatementTimeout = "30s"
 
 // dsnQuoter escapes a value for a single-quoted libpq keyword/value pair.
 var dsnQuoter = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
@@ -76,6 +81,19 @@ func InitDB() error {
 	Pool, err = poolCreator(context.Background(), poolConfig)
 	if err != nil {
 		return fmt.Errorf("unable to create connection pool: %w", err)
+	}
+
+	webConfig := poolConfig.Copy()
+	webConfig.MaxConns = 15
+	webConfig.MinConns = 2
+	// Not a startup parameter: PgBouncer refuses connections with unknown ones.
+	webConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET statement_timeout = '"+webStatementTimeout+"'")
+		return err
+	}
+	WebPool, err = poolCreator(context.Background(), webConfig)
+	if err != nil {
+		return fmt.Errorf("unable to create web connection pool: %w", err)
 	}
 
 	// Wait for database to be ready
@@ -161,6 +179,9 @@ func InitDB() error {
 func CloseDB() {
 	if ReplicaPool != nil && ReplicaPool != Pool {
 		ReplicaPool.Close()
+	}
+	if WebPool != nil {
+		WebPool.Close()
 	}
 	if Pool != nil {
 		Pool.Close()

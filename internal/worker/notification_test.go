@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"cve-tracker/internal/models"
+	"cve-tracker/internal/security"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -187,7 +188,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	w := &Worker{webhookTransport: ts.Client().Transport, WebhookSecret: "test_signing_key_123"}
 	cve := &models.CVE{CVEID: "CVE-2024-TEST", CVSSScore: 8.0, Description: "Test desc"}
 
-	success, errStr := w.sendGenericWebhook(context.Background(), ts.URL, cve, "Asset1", "test@example.com")
+	success, errStr := w.sendGenericWebhook(context.Background(), 7, ts.URL, cve, "Asset1", "test@example.com")
 	if !success {
 		t.Fatalf("Signed webhook delivery failed: %s", errStr)
 	}
@@ -200,7 +201,7 @@ func TestWorker_SignedWebhookDelivery(t *testing.T) {
 	}
 
 	// Verify the signature is correct
-	mac := hmac.New(sha256.New, []byte("test_signing_key_123"))
+	mac := hmac.New(sha256.New, []byte(security.WebhookKey("test_signing_key_123", 7)))
 	_, _ = mac.Write([]byte(receivedTimestamp + "." + string(receivedPayload)))
 	expectedSignature := hex.EncodeToString(mac.Sum(nil))
 

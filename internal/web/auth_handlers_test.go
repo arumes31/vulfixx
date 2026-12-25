@@ -4,6 +4,7 @@ import (
 	"context"
 	"cve-tracker/internal/auth"
 	"cve-tracker/internal/db"
+	"cve-tracker/internal/security"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +43,7 @@ func TestConfirmEmailChangeHandler(t *testing.T) {
 
 	t.Run("InvalidToken", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id, new_email").WithArgs("invalid").WillReturnError(pgx.ErrNoRows)
+		mock.ExpectQuery("SELECT user_id, new_email").WithArgs(security.HashToken("invalid")).WillReturnError(pgx.ErrNoRows)
 		mock.ExpectRollback()
 
 		req := confirmPost("/confirm-email-change", "invalid")
@@ -59,8 +60,8 @@ func TestConfirmEmailChangeHandler(t *testing.T) {
 		newEmail := "new@test.com"
 
 		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT user_id, new_email").WithArgs(token).WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
-			AddRow(userID, newEmail, true, false, "old", token))
+		mock.ExpectQuery("SELECT user_id, new_email").WithArgs(security.HashToken(token)).WillReturnRows(pgxmock.NewRows([]string{"user_id", "new_email", "old_email_confirmed", "new_email_confirmed", "old_email_token", "new_email_token"}).
+			AddRow(userID, newEmail, true, false, security.HashToken("old"), security.HashToken(token)))
 		mock.ExpectExec("UPDATE email_change_requests SET new_email_confirmed = TRUE").WithArgs(userID).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("UPDATE users SET email = \\$1").WithArgs(newEmail, userID).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		mock.ExpectExec("DELETE FROM email_change_requests").WithArgs(userID).WillReturnResult(pgxmock.NewResult("DELETE", 1))
@@ -220,11 +221,11 @@ func TestVerifyEmailHandler(t *testing.T) {
 		t.Fatalf("failed to hash password: %v", err)
 	}
 	post := func(password string, verifies bool) string {
-		mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").WithArgs("valid-token").
+		mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").WithArgs(security.HashToken("valid-token")).
 			WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hash))
 		if verifies {
 			mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
-				WithArgs("valid-token").
+				WithArgs(security.HashToken("valid-token")).
 				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 		}
 		req := confirmPost("/verify-email", "valid-token")

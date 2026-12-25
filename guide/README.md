@@ -41,7 +41,8 @@ The [quick start](../README.md#quick-start) has a command that writes a complete
 | `ENCRYPTION_KEY` | A random string of any length for data encrypted at rest |
 | `SESSION_KEY` | A random 32-byte key for session signing |
 | `CSRF_KEY` | A random 32-byte key. The application does not detect the example value, so make sure to replace it |
-| `WEBHOOK_SECRET` | A random string used to sign outgoing webhooks |
+| `WEBHOOK_SECRET` | A random string. The webhook signing key of each user is derived from it |
+| `REDIS_PASSWORD` | Optional: a random string that the Compose files set as password of their Redis |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Your SMTP server |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | The seeded administrator (TOTP is mandatory, base32 secret) |
 
@@ -82,7 +83,7 @@ The application is then available at `http://localhost:8080`. Cookies are `Secur
 - **Alert routing** to different channels by severity or risk profile.
 - **Smart batching**: a Redis-backed buffer groups alerts into hourly or daily digests (clock-aligned, UTC), sent by scheduled asynq tasks to every email, webhook, Slack and Teams channel the monitor has enabled (browser push is not used for digests), and kept across restarts. A CVE with a CVSS score of 9.0 or higher is sent at once.
 - **Actionable emails** with Acknowledge and Mute links, OSINT links, vendor advisories and risk gauges.
-- **Webhooks** (generic, Slack, Teams) require HTTPS destinations and do not follow redirects. Destinations are checked against private address ranges, and generic webhooks carry an HMAC signature.
+- **Webhooks** (generic, Slack, Teams) require HTTPS destinations and do not follow redirects. Destinations are checked against private address ranges, and generic webhooks carry an HMAC signature made with a key of your own, which the settings show. The signature in `X-Vulfixx-Signature` is the hex HMAC-SHA256 of `<X-Vulfixx-Timestamp>.<request body>`.
 - Personal **RSS feeds**, authenticated by a token in the URL that you can regenerate in the settings.
 - **Tiered quotas** for subscriptions and assets per user and team.
 
@@ -234,14 +235,14 @@ The application is configured via environment variables, which Docker Compose re
 | `DB_SSLMODE` | `prefer` | No | `disable`, `prefer`, `require`, `verify-ca` or `verify-full` |
 | `DB_REPLICA_HOST` | none | No | Read replica. `DB_REPLICA_PORT`, `_USER`, `_PASSWORD` and `_NAME` default to the primary's values |
 | `REDIS_URL` | `redis:6379` | Outside Compose | `host:port`. The worker queue does not accept `redis://` or `rediss://` URLs |
-| `REDIS_PASSWORD` | none | No | Redis password, if it is not part of the URL |
+| `REDIS_PASSWORD` | none | No | Redis password. The Compose files also set it on their own Redis |
 | `REDIS_SENTINEL_MASTER`, `REDIS_SENTINEL_ADDRS` | none | No | Use Redis Sentinel: master name and comma-separated addresses |
 | `REDIS_CLUSTER_ADDRS` | none | No | Use Redis Cluster: comma-separated addresses |
 | **Keys and accounts** | | | |
-| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets and webhook URLs. Any random string. Changing it makes stored values unreadable |
+| `ENCRYPTION_KEY` | none | Yes | Encrypts TOTP secrets, webhook URLs, feed tokens and team invite codes. Any random string. Changing it makes stored values unreadable |
 | `SESSION_KEY` | none | Yes | Signs sessions, 32 bytes |
 | `CSRF_KEY` | none | Yes | CSRF protection key, 32 bytes |
-| `WEBHOOK_SECRET` | none | Yes | HMAC key for outgoing webhooks (`X-Vulfixx-Signature`) |
+| `WEBHOOK_SECRET` | none | Yes | Master key for the webhook signing keys of the users. Changing it changes all of them |
 | `ADMIN_EMAIL` | none (`admin@example.com` in `docker-compose.yml`) | Yes | Login of the seeded administrator, also gets the health alerts |
 | `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET` | none | Yes | Password and base32 TOTP secret of the seeded administrator. Applied only when the account is created |
 | `ADMIN_FORCE_RESET` | `false` | No | `true` overwrites the password and TOTP secret of the existing administrator at startup. Remove it again afterwards |
@@ -252,7 +253,7 @@ The application is configured via environment variables, which Docker Compose re
 | `SECURE_COOKIE` | `true` | No | `false` allows cookies over plain HTTP. Local tests only |
 | `TRUSTED_PROXIES` | loopback only | Behind a proxy | Comma-separated IP addresses or CIDR ranges whose forwarding headers are trusted. List only your proxy: a client inside a trusted range can fake its address |
 | `ENABLE_CLOUDFLARE_PROXY` | `false` | No | `true` reads the client address from `CF-Connecting-IP` when the request comes from a trusted proxy |
-| `ALLOWED_ORIGINS` | localhost and `BASE_URL` | No | Comma-separated CORS origins |
+| `ALLOWED_ORIGINS` | none | No | Other sites that may call the application from a browser (CORS), comma-separated |
 | `SENTRY_DSN` | none | No | Sends errors and request traces to Sentry |
 | **Mail and webhooks** | | | |
 | `SMTP_HOST`, `SMTP_PORT` | `smtp.example.com`, `587` | For mail | SMTP server |
@@ -322,7 +323,7 @@ goose -dir internal/db/sql/migrations postgres "host=localhost user=youruser dbn
 - Code is formatted with `gofmt` and must pass `golangci-lint` v2 (configuration in [`.golangci.yml`](../.golangci.yml)) and `gosec`.
 - SQL is always parameterized through `pgx`. Dynamic parts such as sort columns come from allow-lists, never from request values.
 - Every query on user data is scoped by `user_id` or a checked team membership.
-- Templates use `html/template` auto-escaping. Inline scripts carry the per-request CSP nonce. JavaScript, CSS and fonts are served from `static/`, not from CDNs.
+- Templates use `html/template` auto-escaping. Inline scripts carry the per-request CSP nonce. Inline styles are blocked: put rules into `input.css`. JavaScript, CSS and fonts are served from `static/`, not from CDNs.
 - Outbound requests to user-supplied URLs go through the SSRF-checked client; remote response bodies are read through a size limit.
 - New logging uses `log/slog`. Secrets, tokens and full email addresses are not logged (`security.MaskEmail`).
 - Comments explain why, not what.
@@ -352,21 +353,22 @@ Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 
 What the application does to protect a deployment:
 
-- **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets encrypted at rest, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
+- **Accounts**: Argon2id password hashing, TOTP with replay protection, TOTP secrets, webhook addresses, feed tokens and team invite codes encrypted at rest, emailed tokens stored as hashes only, per-network and per-account limits on login, second-factor and re-authentication attempts, session rotation on login and revocation on password or email change.
 - **Sessions**: server-side in Redis, `HttpOnly`, `Secure`, `SameSite=Lax` cookies, at most three concurrent sessions per user. A session ends at the latest 30 days after the login. A revoked session cannot be restored by a request that was still running.
-- **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a nonce-based Content Security Policy, HSTS and the other standard security headers.
+- **Requests**: CSRF protection on every state-changing request, rate limiting on every application route, request body size limits, a Content Security Policy without inline scripts or styles (scripts of a page carry a nonce), HSTS and the other standard security headers.
 - **Emailed links** (verification, email change, alert actions) open a confirmation page; only the button on it changes anything, so mail scanners that prefetch links cannot trigger them. Verifying an address also needs the password of the registration, because anyone can register an address that is not theirs.
-- **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are HMAC-signed (`X-Vulfixx-Signature`).
-- **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. The Compose files do not publish PostgreSQL or Redis on the host.
+- **Outbound**: webhook targets are checked at connection time against private and metadata address ranges, and deliveries are signed with a key per user (`X-Vulfixx-Signature`).
+- **Container**: `scratch` image, non-root user, read-only filesystem, all capabilities dropped. The Compose files do not publish PostgreSQL or Redis on the host, and the Ollama container cannot reach them.
+- **Database**: statements of web requests end after 30 seconds and use their own connection pool (up to 15 connections, next to 25 for the background jobs).
 - **Privacy**: activity log entries (which hold IP address and user agent) and notification delivery logs are deleted after 90 days. Deleting an account removes its data, and teams left without members are deleted with it. A team that loses its last owner gets its longest-standing member as owner. Digests go to the address the account has when they are sent.
 
 <a id="ref-audit-history"></a>
 ### Audit history
 
-- **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, revoked sessions that a running request could restore, team access that could not be withdrawn, unlimited mails through repeated registration, and six Go standard-library advisories (Go 1.27.5).
+- **December 2026**: full review of authentication, input handling, workers, database and infrastructure. Fixed: a memory exhaustion through `regex:` filters, unbounded JSON bodies on the subscription endpoints, unthrottled password and TOTP checks on the settings forms, emailed links that acted on a plain GET, a threat-intel feed fetched from an unregistered GitHub namespace (removed), unescaped CVE text in Slack and Teams alerts, plaintext TOTP secrets, unenforced log retention, orphaned teams after account deletion, revoked sessions that a running request could restore, team access that could not be withdrawn, unlimited mails through repeated registration, one webhook key for all users, tokens stored in plaintext, and six Go standard-library advisories (Go 1.27.5).
 - **April 2026**: static analysis (`gosec`), dependency scanning (`govulncheck`) and manual testing of the public surface. Fixed: tokens in URL paths, CSP nonces for inline scripts, SMTP header injection, SSRF checks in the sync workers.
 
-Known limits: the registration captcha is a plain arithmetic challenge and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL, so regenerate it in the settings if the URL leaks; with the bundled Compose files the application connects to PostgreSQL as the database superuser.
+Known limits: the registration captcha is a simple sum in an image and only slows down casual abuse (rate limits are the real control); the personal RSS feed token is part of the feed URL, so regenerate it in the settings if the URL leaks; with the bundled Compose files the application connects to PostgreSQL as the database superuser.
 
 <a id="ref-contributing"></a>
 ## Contributing

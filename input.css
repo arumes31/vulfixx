@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/forms";
 
+/* Bar widths are computed in the templates (w-[73%]): the CSP allows no style attributes. */
+@source inline("w-[{0..100}%]");
+
 @theme {
   --color-surface: #10141a;
   --color-surface-container: #1c2026;
@@ -187,4 +190,197 @@
   .compact-mode h1 { font-size: 2rem !important; }
   .compact-mode h2 { font-size: 1.5rem !important; }
   .compact-mode .grid { gap: 1rem !important; }
+}
+
+/* The CSP allows no inline styles, so the rules of single pages are here too. They stay
+   outside of the layers: they always came after the utilities. */
+
+/* Layout: onboarding, modals, toasts */
+body { font-family: 'Inter', sans-serif; background-color: #0a0e14; color: #dfe2eb; }
+h1, h2, h3, h4, h5, h6 { font-family: 'Space Grotesk', sans-serif; }
+.onboarding-highlight {
+    position: relative;
+    z-index: 100 !important;
+    box-shadow: 0 0 0 4px #00daf3, 0 0 40px #00daf344 !important;
+    border-color: #00daf3 !important;
+    transition: all 0.5s ease;
+}
+.onboarding-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    backdrop-filter: blur(4px);
+    z-index: 90;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    pointer-events: none;
+}
+.onboarding-overlay.active {
+    opacity: 1;
+    pointer-events: auto;
+    cursor: pointer;
+}
+/* Modal System - must be above onboarding overlay (z-90) */
+#modal-container {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+}
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 200;
+}
+.modal-content {
+    background: #181c22;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 1.5rem;
+    max-width: 32rem;
+    width: 90%;
+    max-height: 85vh;
+    overflow-y: auto;
+    box-shadow: 0 25px 50px rgba(0,0,0,0.5);
+}
+/* Toast System */
+#toast-container {
+    position: fixed;
+    top: 1.5rem;
+    right: 1.5rem;
+    z-index: 300;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+.toast {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1.25rem;
+    border-radius: 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: #1c2026;
+    border: 1px solid rgba(255,255,255,0.1);
+    color: #dfe2eb;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+    animation: toast-in 0.3s ease-out;
+}
+.toast-success { border-color: #00daf340; color: #00daf3; }
+.toast-error { border-color: #ef444440; color: #ef4444; }
+.toast.fade-out { animation: toast-out 0.3s ease-in forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(1rem); } to { opacity: 1; transform: translateX(0); } }
+@keyframes toast-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-0.5rem); } }
+
+/* CVE page */
+.tooltip-trigger {
+    position: relative;
+    cursor: help;
+}
+
+.tooltip {
+    position: absolute;
+    bottom: 125%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 8px 12px;
+    background: #1a1a1a;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    color: white;
+    font-size: 10px;
+    font-weight: bold;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: all 0.2s;
+    z-index: 50;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+}
+
+.tooltip-trigger:hover .tooltip {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-5px);
+}
+
+@keyframes pulse-ring {
+    0% {
+        transform: scale(.33);
+    }
+
+    80%,
+    100% {
+        opacity: 0;
+    }
+}
+
+.asset-match-badge {
+    background-color: rgba(0, 218, 243, 0.2);
+    color: #00daf3;
+    border: 1px solid rgba(0, 218, 243, 0.3);
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-size: 8px;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: -0.05em;
+}
+
+.truncate-3-lines {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* Dashboard */
+@keyframes marquee {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-50%); }
+}
+.animate-marquee {
+    display: inline-block;
+    padding-left: 100%;
+    animation: marquee 60s linear infinite;
+}
+.hover\:pause:hover {
+    animation-play-state: paused;
+}
+/* Hide number input spinners */
+.no-spinner::-webkit-outer-spin-button,
+.no-spinner::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+.no-spinner {
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+.marquee-container {
+    width: 100%;
+    overflow: hidden;
+}
+.marquee-track {
+    width: max-content;
+    animation: marquee 120s linear infinite;
+}
+.marquee-track:hover {
+    animation-play-state: paused;
+}
+.trending-item {
+    width: 320px;
+}
+
+/* Slower than animate-spin and animate-bounce */
+.animate-slow {
+  animation-duration: 3s;
+}
+
+/* Large icons of empty lists */
+.icon-thin {
+  font-variation-settings: "wght" 200;
 }

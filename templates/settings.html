@@ -178,6 +178,19 @@
             </form>
         </div>
 
+        {{if .WebhookKey}}
+        <!-- Webhook signing key -->
+        <div class="glass rounded-[2rem] border border-white/10 overflow-hidden shadow-xl p-8">
+            <h3 class="font-display font-medium tracking-wide flex items-center gap-2 mb-6 text-xl border-b border-white/5 pb-4 text-white">
+                <span class="material-symbols-outlined text-primary" aria-hidden="true">webhook</span>
+                Webhook Signature
+            </h3>
+            <p class="text-sm text-gray-400 mb-4">Your generic webhooks carry the header <code>X-Vulfixx-Signature</code>: the hex HMAC-SHA256 of <code>X-Vulfixx-Timestamp</code>, a dot and the request body, made with this key. Use the key as text and keep it private.</p>
+            <label for="webhook_key" class="text-[10px] font-label font-bold tracking-[0.15em] uppercase text-gray-500 block mb-2">Signing Key</label>
+            <input id="webhook_key" type="text" readonly value="{{.WebhookKey}}" class="w-full bg-white/5 border border-white/10 px-4 py-3 rounded-xl text-sm text-white font-mono">
+        </div>
+        {{end}}
+
         <!-- Danger Zone -->
         <div class="bg-surface rounded-xl border border-error/50 overflow-hidden shadow-xl p-6 relative">
             <div class="absolute inset-0 bg-error/5 pointer-events-none"></div>

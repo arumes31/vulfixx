@@ -1,7 +1,6 @@
 package web
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"cve-tracker/internal/auth"
 	"cve-tracker/internal/security"
@@ -9,10 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"log"
-	"math/big"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -384,7 +382,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Error marshaling verification payload: %v", err)
 		// Rollback: delete the user we just created since we can't send verification
-		if _, delErr := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE email = $1", email); delErr != nil {
+		if _, delErr := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE email = $1 AND is_email_verified = FALSE", email); delErr != nil {
 			// #nosec G706 -- sanitized via sanitizeForLog and redactEmail
 			log.Printf("Error rolling back user creation for %q: %v", sanitizeForLog(security.MaskEmail(email)), delErr)
 		}
@@ -403,7 +401,7 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	if enqueueErr != nil {
 		log.Printf("Error enqueueing verification payload: %v", enqueueErr)
 		// Rollback: delete the user we just created since we can't send verification
-		if _, delErr := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE email = $1", email); delErr != nil {
+		if _, delErr := a.Pool.Exec(r.Context(), "DELETE FROM users WHERE email = $1 AND is_email_verified = FALSE", email); delErr != nil {
 			// #nosec G706 -- sanitized via sanitizeForLog and redactEmail
 			log.Printf("Error rolling back user creation for %q: %v", sanitizeForLog(security.MaskEmail(email)), delErr)
 		}
@@ -750,16 +748,7 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	n1, _ := rand.Int(rand.Reader, big.NewInt(9))
-	n2, _ := rand.Int(rand.Reader, big.NewInt(9))
-	v1 := int(n1.Int64()) + 1
-	v2 := int(n2.Int64()) + 1
-
-	if os.Getenv("GO_ENV") == "test" {
-		v1 = 5
-		v2 = 5
-	}
-
+	v1, v2 := a.captchaOperand(), a.captchaOperand()
 	sum := v1 + v2
 
 	captchaID, err := newCaptchaID()
@@ -772,26 +761,9 @@ func (a *App) CaptchaHandler(w http.ResponseWriter, r *http.Request) {
 	session.Values["captcha_id"] = captchaID
 	_ = session.Save(r, w)
 
-	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-
-	// Generate a simple SVG with some noise
-	svg := fmt.Sprintf(`
-		<svg width="120" height="40" xmlns="http://www.w3.org/2000/svg">
-			<rect width="100%%" height="100%%" fill="#1a1a1a" rx="8" />
-			<text x="50%%" y="55%%" dominant-baseline="middle" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="18" fill="#00f2fe">
-				%d + %d = ?
-			</text>
-			<!-- Noise -->
-			<line x1="10" y1="20" x2="110" y2="15" stroke="#ffffff11" stroke-width="1" />
-			<line x1="20" y1="30" x2="100" y2="10" stroke="#ffffff11" stroke-width="1" />
-			<circle cx="20" cy="10" r="1" fill="#ffffff22" />
-			<circle cx="80" cy="30" r="1" fill="#ffffff22" />
-			<circle cx="50" cy="35" r="1" fill="#ffffff22" />
-		</svg>
-	`, v1, v2)
-
-	_, _ = w.Write([]byte(strings.TrimSpace(svg)))
+	_ = png.Encode(w, drawCaptcha(v1, v2))
 }
 
 func (a *App) CompleteOnboardingHandler(w http.ResponseWriter, r *http.Request) {

@@ -28,7 +28,7 @@
             <div class="hidden lg:block w-48 h-48 relative">
                 <div class="absolute inset-0 bg-primary/20 rounded-full animate-ping opacity-20"></div>
                 <div class="absolute inset-4 bg-primary/10 rounded-full flex items-center justify-center border border-primary/30">
-                    <span class="material-symbols-outlined text-6xl text-primary animate-bounce" style="animation-duration: 3s;" aria-hidden="true">notifications_active</span>
+                    <span class="material-symbols-outlined text-6xl text-primary animate-bounce animate-slow" aria-hidden="true">notifications_active</span>
                 </div>
             </div>
         </div>
@@ -209,7 +209,7 @@
                             {{else if eq .Status "ignored"}}
                             <span class="text-[10px] text-gray-500 font-black uppercase tracking-widest flex items-center gap-1.5 bg-white/5 px-3 py-1.5 rounded-full w-fit opacity-60"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">visibility_off</span> Ignored</span>
                             {{else if eq .Status "in_progress"}}
-                            <span class="text-[10px] text-blue-400 font-black uppercase tracking-widest flex items-center gap-1.5 bg-blue-400/10 px-3 py-1.5 rounded-full w-fit"><span class="material-symbols-outlined text-[14px] animate-spin" style="animation-duration: 3s;" aria-hidden="true">settings</span> In Progress</span>
+                            <span class="text-[10px] text-blue-400 font-black uppercase tracking-widest flex items-center gap-1.5 bg-blue-400/10 px-3 py-1.5 rounded-full w-fit"><span class="material-symbols-outlined text-[14px] animate-spin animate-slow" aria-hidden="true">settings</span> In Progress</span>
                             {{else}}
                             <span class="text-[10px] text-red-400 font-black uppercase tracking-widest flex items-center gap-1.5 bg-red-400/10 px-3 py-1.5 rounded-full w-fit"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">warning</span> Active</span>
                             {{end}}
