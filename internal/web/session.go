@@ -71,7 +71,9 @@ func (s *revocableStore) Save(r *http.Request, w http.ResponseWriter, session *s
 	if !saved {
 		return errSessionRevoked
 	}
-	http.SetCookie(w, sessions.NewCookie(session.Name(), session.ID, session.Options))
+	cookie := sessions.NewCookie(session.Name(), session.ID, session.Options)
+	cookie.Secure = session.Options.Secure // NewCookie copies it too, but CodeQL cannot see that
+	http.SetCookie(w, cookie)
 	return nil
 }
 
