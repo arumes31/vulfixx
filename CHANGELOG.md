@@ -53,7 +53,7 @@ Changes since the end of November 2026.
 - Bounded memory use of `regex:` filters and size limits for JSON bodies. ([#1129])
 - TOTP secrets are encrypted at rest, and setup codes cannot be replayed at login. ([#1129], [#1138])
 - Rate limits for every application route and for password and TOTP checks in the settings. ([#1129])
-- Attackers can no longer lock out an account from a browser that has signed in to it before. ([#1138])
+- Failed logins from elsewhere no longer lock out a browser that has already passed the password step. ([#1138])
 - Acknowledge and mute links use separate, single-use tokens that expire. ([#1141])
 - CVE text is escaped in Slack and Teams messages. ([#1129])
 - Go 1.27.5 with six standard library fixes. ([#1129])

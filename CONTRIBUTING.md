@@ -25,7 +25,7 @@ docker compose up -d --build app
 
 ## Check your change
 
-Tests need no database: PostgreSQL and Redis are mocked. The two named volumes keep the Go caches between runs.
+Tests need no database: PostgreSQL and Redis are mocked. Only the startup test in `cmd/cve-tracker` needs both on `localhost` and is skipped otherwise. The two named volumes keep the Go caches between runs.
 
 ```sh
 docker run --rm -v "$PWD:/src" -w /src -v vulfixx-go:/go -v vulfixx-gocache:/root/.cache \

@@ -25,7 +25,7 @@ Rules for changes:
 - System fonts only and no external files: GitHub shows the SVGs as `<img>`, which loads nothing else.
 - Check light, dark and reduced motion at full width and at 390 px before committing.
 
-The files are 4 to 6 KB each, so there is no minify step.
+The files are 3 to 5 KB each, so there is no minify step.
 
 ## Record a demo
 
