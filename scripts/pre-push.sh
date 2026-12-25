@@ -8,10 +8,10 @@ echo "==> Running local pre-push checks..."
 
 if command -v golangci-lint >/dev/null 2>&1; then
     echo "--> Running golangci-lint..."
-    golangci-lint run --timeout=3m
+    golangci-lint run --timeout=10m
 elif [ -f "$HOME/go/bin/golangci-lint" ]; then
     echo "--> Running golangci-lint ($HOME/go/bin/golangci-lint)..."
-    "$HOME/go/bin/golangci-lint" run --timeout=3m
+    "$HOME/go/bin/golangci-lint" run --timeout=10m
 else
     echo "--> Skipping golangci-lint (not installed locally)"
 fi
