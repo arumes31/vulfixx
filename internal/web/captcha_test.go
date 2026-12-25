@@ -22,11 +22,12 @@ func TestCaptchaIsAnImage(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != 240 || b.Dy() != 80 {
 		t.Errorf("size = %v", b)
 	}
-	// Every number has its own glyph, and the same task never gives the same file.
+	// Every number can be drawn, and the same task never gives the same file.
 	for d := 1; d <= 9; d++ {
-		if len(captchaGlyphs[rune('0'+d)]) == 0 {
-			t.Errorf("no glyph for %d", d)
+		if n := len(captchaGlyphs[rune('0'+d)]); n == 0 || n%4 != 0 {
+			t.Errorf("glyph %d has %d coordinates", d, n)
 		}
+		drawCaptcha(d, d)
 		if n := captchaDigit(); n < 1 || n > 9 {
 			t.Errorf("captchaDigit() = %d", n)
 		}

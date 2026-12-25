@@ -31,7 +31,7 @@ Changes since the end of November 2026.
 - **Upgrade note:** everyone has to sign in once after the update. A session now ends 30 days after the login, and older sessions do not record when that was.
 - **Upgrade note:** generic webhooks are signed with a key per user, which the settings page shows, and no longer with `WEBHOOK_SECRET` itself. If you check `X-Vulfixx-Signature`, enter the new key at the receiver.
 - **Upgrade note:** without `ALLOWED_ORIGINS`, other sites get no CORS access. `http://localhost:8080` used to be allowed.
-- Verification tokens, email change tokens, feed tokens and invite codes are no longer stored in plaintext. Links, feed URLs and codes you already have keep working.
+- Verification tokens, email change tokens, feed tokens and invite codes are no longer stored in plaintext in the database. Links, feed URLs and codes you already have keep working. If you go back to an older image, they stop working until you update again.
 - Statements of web requests end after 30 seconds. They use their own pool, so the app opens up to 40 database connections instead of 25.
 - The Content Security Policy no longer allows inline styles, and HSTS no longer includes subdomains.
 - The Ollama container is in its own network and cannot reach PostgreSQL or Redis.

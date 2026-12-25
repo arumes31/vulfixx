@@ -166,9 +166,9 @@ func TestRoutes_LimitsRequestBody(t *testing.T) {
 		t.Fatalf("failed to create pgxmock: %v", err)
 	}
 	defer mock.Close()
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 
 	handler, err := setupTestApp(t, mock).Routes(&config.Config{CSRFKey: "01234567890123456789012345678912"})
 	if err != nil {

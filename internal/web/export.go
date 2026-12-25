@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/csv"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -48,34 +49,11 @@ func (a *App) ExportCVEsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	// 1. Write the header to a temporary buffer first to ensure it's successful
-	// before committing response headers.
+	// The file is complete before anything is sent: a query that fails halfway, for example
+	// at the statement timeout, must not look like a short export.
 	var buf bytes.Buffer
-	bufWriter := csv.NewWriter(&buf)
-	header := []string{"CVE ID", "Description", "CVSS Score", "CISA KEV", "Published Date", "Priority"}
-	if err := bufWriter.Write(header); err != nil {
-		log.Printf("Error preparing CSV header: %v", err)
-		http.Error(w, "Error preparing export", http.StatusInternalServerError)
-		return
-	}
-	bufWriter.Flush()
-	if err := bufWriter.Error(); err != nil {
-		log.Printf("Error flushing CSV header: %v", err)
-		http.Error(w, "Error preparing export", http.StatusInternalServerError)
-		return
-	}
-
-	// 2. Set response headers only now that we know we can at least write the header.
-	w.Header().Set("Content-Type", "text/csv")
-	w.Header().Set("Content-Disposition", "attachment;filename=cves_export.csv")
-	// Write the buffered header to the response.
-	if _, err := w.Write(buf.Bytes()); err != nil {
-		log.Printf("Error writing CSV header to response: %v", err)
-		return
-	}
-
-	// 3. Stream the rest of the rows directly.
-	csvWriter := csv.NewWriter(w)
+	csvWriter := csv.NewWriter(&buf)
+	_ = csvWriter.Write([]string{"CVE ID", "Description", "CVSS Score", "CISA KEV", "Published Date", "Priority"})
 	var skipped int
 	var total int
 	// csv.Writer copies each field as it encodes, so one backing slice can be reused
@@ -106,16 +84,19 @@ func (a *App) ExportCVEsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := rows.Err(); err != nil {
-		log.Printf("Error iterating CVE export rows: %v", err)
+	csvWriter.Flush()
+	if err := errors.Join(rows.Err(), csvWriter.Error()); err != nil {
+		log.Printf("Error exporting CVEs: %v", err)
+		http.Error(w, "Error fetching CVEs", http.StatusInternalServerError)
+		return
 	}
-
 	if skipped > 0 {
 		log.Printf("CVE export: %d row(s) skipped due to scan errors, %d row(s) exported", skipped, total)
 	}
 
-	csvWriter.Flush()
-	if err := csvWriter.Error(); err != nil {
-		log.Printf("CSV writer flush error: %v", err)
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", "attachment;filename=cves_export.csv")
+	if _, err := w.Write(buf.Bytes()); err != nil {
+		log.Printf("Error sending CVE export: %v", err)
 	}
 }

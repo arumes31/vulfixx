@@ -27,10 +27,10 @@ func TestConfirmEmailChangeHandler(t *testing.T) {
 	defer mock.Close()
 	app := setupTestApp(t, mock)
 
-	// auth.ConfirmEmailChange uses db.Pool
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	// auth.ConfirmEmailChange uses db.WebPool
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 
 	t.Run("MissingToken", func(t *testing.T) {
 		req, _ := http.NewRequest("GET", "/confirm-email-change", nil)
@@ -203,10 +203,10 @@ func TestVerifyEmailHandler(t *testing.T) {
 
 	app := setupTestApp(t, mock)
 
-	// auth.VerifyEmail uses db.Pool
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	// auth.VerifyEmail uses db.WebPool
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 
 	// A GET (what a mail scanner sends) only renders the confirmation page: the
 	// mock has no expectation yet, so any database call here fails the test.
@@ -268,9 +268,9 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -311,9 +311,9 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -364,9 +364,9 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 
@@ -411,9 +411,9 @@ func TestAuthHandlers_TOTP_Detailed(t *testing.T) {
 		}
 		defer mock.Close()
 
-		oldPool := db.Pool
-		db.Pool = mock
-		defer func() { db.Pool = oldPool }()
+		oldPool := db.WebPool
+		db.WebPool = mock
+		defer func() { db.WebPool = oldPool }()
 
 		app := setupTestApp(t, mock)
 

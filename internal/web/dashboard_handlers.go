@@ -434,9 +434,9 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	filters := a.parsePublicDashboardFilters(r)
 	whereClause, args, argIdx := a.buildPublicDashboardWhereClause(filters)
 
-	metrics, err := a.fetchPublicDashboardMetrics(r.Context(), whereClause, args)
-	if err != nil {
-		log.Printf("Public dashboard metrics error: %v", err)
+	metrics, metricsErr := a.fetchPublicDashboardMetrics(r.Context(), whereClause, args)
+	if metricsErr != nil {
+		log.Printf("Public dashboard metrics error: %v", metricsErr)
 	}
 
 	cves, err := a.fetchPublicDashboardCVEs(r.Context(), filters, whereClause, args, argIdx)
@@ -459,7 +459,7 @@ func (a *App) PublicDashboardHandler(w http.ResponseWriter, r *http.Request) {
 		renderData["Trending"] = a.getTrendingCVEs(r)
 	}
 
-	if r.URL.RawQuery == "" || r.URL.RawQuery == "page=1" {
+	if metricsErr == nil && err == nil && (r.URL.RawQuery == "" || r.URL.RawQuery == "page=1") {
 		a.savePublicDashboardToCache(r.Context(), filters, metrics, cves, stats, renderData)
 	}
 
@@ -1115,7 +1115,7 @@ func (a *App) fetchPublicDashboardMetrics(ctx context.Context, whereClause strin
 		metrics.kevCount = statsCache.kevCount
 		metrics.critCount = statsCache.critCount
 		statsCache.RUnlock()
-		return metrics, nil
+		return metrics, err
 	}
 
 	metricsQuery := `
@@ -1252,6 +1252,9 @@ func (a *App) fetchPublicDashboardCVEs(ctx context.Context, filters publicDashbo
 		c.CWEName = models.GetCWEName(c.CWEID, c.CWEName)
 		cves = append(cves, c)
 		cveIDs = append(cveIDs, c.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	// Batch fetch cisa_ransomware to avoid N+1 query
 	if len(cveIDs) > 0 {

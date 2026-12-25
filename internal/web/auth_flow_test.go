@@ -22,10 +22,10 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 	}
 	mock.MatchExpectationsInOrder(false)
 
-	oldPool := db.Pool
-	db.Pool = mock
+	oldPool := db.WebPool
+	db.WebPool = mock
 	t.Cleanup(func() {
-		db.Pool = oldPool
+		db.WebPool = oldPool
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
 		}
@@ -232,10 +232,10 @@ func TestApp_CaptchaHandler_RateLimit(t *testing.T) {
 	}
 	mock.MatchExpectationsInOrder(false)
 
-	oldPool := db.Pool
-	db.Pool = mock
+	oldPool := db.WebPool
+	db.WebPool = mock
 	t.Cleanup(func() {
-		db.Pool = oldPool
+		db.WebPool = oldPool
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
 		}

@@ -31,9 +31,9 @@ func TestResendVerificationInlineHandler(t *testing.T) {
 	app := setupTestApp(t, mock)
 	app.Redis = redis.NewClient(&redis.Options{Addr: mr.Addr()})
 
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 
 	tests := []struct {
 		name       string
@@ -168,9 +168,9 @@ func TestRegisterHandler_DuplicateEmailNotDisclosed(t *testing.T) {
 				t.Fatalf("failed to setup mock db: %v", err)
 			}
 			defer mock.Close()
-			oldPool := db.Pool
-			db.Pool = mock
-			defer func() { db.Pool = oldPool }()
+			oldPool := db.WebPool
+			db.WebPool = mock
+			defer func() { db.WebPool = oldPool }()
 			app := setupTestApp(t, mock)
 
 			mock.ExpectExec("INSERT INTO users").
@@ -231,9 +231,9 @@ func TestResendVerificationInline_PassesTypedEmail(t *testing.T) {
 	}
 	defer mock.Close()
 	app := setupTestApp(t, mock)
-	oldPool := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = oldPool }()
+	oldPool := db.WebPool
+	db.WebPool = mock
+	defer func() { db.WebPool = oldPool }()
 
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT id, is_email_verified").WithArgs("mixed@example.com", "Mixed@Example.com").
