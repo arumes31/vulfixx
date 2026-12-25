@@ -7,7 +7,6 @@
 <p align="center">
   <a href="https://github.com/arumes31/vulfixx/actions/workflows/docker-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/docker-build.yml?branch=main&style=for-the-badge&logo=github" alt="Build Status"></a>
   <a href="https://github.com/arumes31/vulfixx/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/codeql.yml?branch=main&label=CodeQL&style=for-the-badge&logo=github" alt="CodeQL Status"></a>
-  <a href="https://github.com/arumes31/vulfixx/actions/workflows/go-licenses.yml"><img src="https://img.shields.io/github/actions/workflow/status/arumes31/vulfixx/go-licenses.yml?branch=main&label=Licenses&style=for-the-badge&logo=github" alt="License Check Status"></a>
   <img src="https://img.shields.io/badge/Go-1.27.5-00ADD8?style=for-the-badge&logo=go" alt="Go Version">
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/arumes31/vulfixx?style=for-the-badge" alt="License"></a>
 </p>
@@ -303,7 +302,7 @@ For local development you need [Go 1.27.5](https://go.dev/dl/), or Docker to run
 
 1. Branch from `main`. Nothing is committed to `main` directly.
 2. Make the change with its tests and run `./scripts/pre-push.sh` (golangci-lint plus `go test -short ./...`).
-3. Open a pull request. CI (`.github/workflows/docker-build.yml`) runs lint, gosec, govulncheck, osv-scanner and the test suite with the race detector, then builds the image and scans it with Trivy. CodeQL, gitleaks, a licence check, a dead-code check and a dependency review run as separate workflows. Advisory AI reviews comment on the pull request.
+3. Open a pull request. CI (`.github/workflows/docker-build.yml`) runs three jobs at once: the test suite with the race detector and the benchmarks; lint, gosec, govulncheck, osv-scanner, a dead-code check and a licence check; and the image build with a Trivy scan. Images are published only when all three pass. CodeQL, gitleaks and a dependency review run as separate workflows. Advisory AI reviews comment on the pull request.
 4. Merge once CI is green and review findings are resolved. Pushes to `main` publish `latest`, `edge` and `sha-<short>` for amd64 and arm64; tags `v*.*.*` publish `X.Y.Z` and `X.Y`. A push that only changes Markdown, `LICENSE` or issue forms publishes nothing.
 
 To run the CI pipeline locally with [act](https://github.com/nektos/act): `act`, or one job with `act -j test`.
