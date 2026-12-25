@@ -307,6 +307,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Both platforms of the Ollama base need about 15 GB unpacked.
+      - name: Free disk space
+        if: matrix.image == 'vulfixx-ollama'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -323,6 +330,8 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           # main also publishes `latest` (both compose files use it, no release tag exists yet) and `main` (older name of `edge`).
+          # Without latest=false a version tag would move `latest` to its own commit.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
