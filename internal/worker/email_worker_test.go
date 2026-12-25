@@ -20,8 +20,8 @@ func TestEmailTaskHandlers(t *testing.T) {
 		if err := w.handleEmailVerificationTask(context.Background(), task); err != nil {
 			t.Fatalf("expected success, got %v", err)
 		}
-		if mockMailer.Count() == 0 {
-			t.Errorf("expected email to be sent")
+		if mockMailer.Count() != 1 {
+			t.Errorf("expected 1 email to be sent, got %d", mockMailer.Count())
 		}
 
 		// A send failure is returned so asynq retries the task.

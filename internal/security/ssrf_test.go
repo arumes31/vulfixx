@@ -22,6 +22,7 @@ func TestIsIPSafe(t *testing.T) {
 		{"192.168.1.1", false, false},
 		{"172.16.0.1", false, false},
 		{"169.254.0.1", false, false},
+		{"169.254.169.254", false, false}, // cloud metadata
 		{"::1", false, false},
 		{"0.0.0.0", false, false},
 		{"100.64.0.1", false, false},

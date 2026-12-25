@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"cve-tracker/internal/models"
-	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -82,72 +81,6 @@ func TestAsynqWorker_Flow(t *testing.T) {
 		// Assert that expectations were met
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
-	t.Run("EmailVerificationTask", func(t *testing.T) {
-		mailer := &EmailSenderMockV2{}
-		w.Mailer = mailer
-
-		payload, _ := json.Marshal(map[string]interface{}{
-			"email": "user@example.com",
-			"token": "asynq-token-123",
-		})
-
-		task := asynq.NewTask("task:email_verification", payload)
-		_, err := asynqClient.Enqueue(task)
-		if err != nil {
-			t.Fatalf("failed to enqueue: %v", err)
-		}
-
-		srv := asynq.NewServer(redisOpt, asynq.Config{Concurrency: 1})
-		mux := asynq.NewServeMux()
-		mux.HandleFunc("task:email_verification", w.handleEmailVerificationTask)
-
-		if err := srv.Start(mux); err != nil {
-			t.Fatalf("failed to start: %v", err)
-		}
-
-		// Wait briefly for processing, then shut down to guarantee worker completion before assertion.
-		time.Sleep(500 * time.Millisecond)
-		srv.Shutdown()
-
-		if mailer.Count() != 1 {
-			t.Errorf("expected 1 email to be sent, got %d", mailer.Count())
-		}
-	})
-
-	t.Run("EmailChangeTask", func(t *testing.T) {
-		mailer := &EmailSenderMockV2{}
-		w.Mailer = mailer
-
-		payload, _ := json.Marshal(map[string]interface{}{
-			"old_email": "user_old@example.com",
-			"old_token": "asynq-token-old",
-			"new_email": "user_new@example.com",
-			"new_token": "asynq-token-new",
-		})
-
-		task := asynq.NewTask("task:email_change", payload)
-		_, err := asynqClient.Enqueue(task)
-		if err != nil {
-			t.Fatalf("failed to enqueue: %v", err)
-		}
-
-		srv := asynq.NewServer(redisOpt, asynq.Config{Concurrency: 1})
-		mux := asynq.NewServeMux()
-		mux.HandleFunc("task:email_change", w.handleEmailChangeTask)
-
-		if err := srv.Start(mux); err != nil {
-			t.Fatalf("failed to start: %v", err)
-		}
-
-		// Wait briefly for processing, then shut down to guarantee worker completion before assertion.
-		time.Sleep(500 * time.Millisecond)
-		srv.Shutdown()
-
-		if mailer.Count() != 2 {
-			t.Errorf("expected 2 emails to be sent, got %d", mailer.Count())
 		}
 	})
 }

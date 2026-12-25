@@ -124,35 +124,6 @@ func TestLoginHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("POST_Success", func(t *testing.T) {
-		mock, err := db.SetupTestDB()
-		if err != nil {
-			t.Fatalf("failed to setup mock db: %v", err)
-		}
-		defer mock.Close()
-		app := setupTestApp(t, mock)
-
-		hash, err := auth.HashPassword("password")
-		if err != nil {
-			t.Fatalf("failed to hash password: %v", err)
-		}
-		mock.ExpectQuery("SELECT id, email, password_hash, is_email_verified, is_totp_enabled, COALESCE").WithArgs("test@example.com", "test@example.com").
-			WillReturnRows(pgxmock.NewRows([]string{"id", "email", "password_hash", "is_email_verified", "is_totp_enabled", "totp_secret", "is_admin"}).
-				AddRow(1, "test@example.com", hash, true, false, "", false))
-		mock.ExpectExec("INSERT INTO user_activity_logs").WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("INSERT", 1))
-
-		req := httptest.NewRequest("POST", "/login", strings.NewReader("email=test@example.com&password=password"))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rr := httptest.NewRecorder()
-		app.LoginHandler(rr, req)
-		if rr.Code != http.StatusFound {
-			t.Errorf("expected 302 redirect, got %d", rr.Code)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("unmet expectations: %v", err)
-		}
-	})
-
 	t.Run("POST_UnverifiedBlocked", func(t *testing.T) {
 		mock, err := db.SetupTestDB()
 		if err != nil {

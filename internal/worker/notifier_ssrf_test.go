@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"cve-tracker/internal/models"
-	"cve-tracker/internal/security"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -81,28 +79,5 @@ func TestWebhookSSRF_Redirects(t *testing.T) {
 	}
 	if targetCalled.Load() {
 		t.Fatal("request reached the redirect destination")
-	}
-}
-
-func TestIsSafeIP_Internal(t *testing.T) {
-	tests := []struct {
-		ip   string
-		safe bool
-	}{
-		{"1.1.1.1", true},
-		{"8.8.8.8", true},
-		{"127.0.0.1", false},
-		{"10.0.0.1", false},
-		{"192.168.1.1", false},
-		{"172.16.0.1", false},
-		{"169.254.169.254", false},
-		{"::1", false},
-	}
-
-	for _, tc := range tests {
-		ip := net.ParseIP(tc.ip)
-		if security.IsIPSafe(ip) != tc.safe {
-			t.Errorf("security.IsIPSafe(%s) = %v, want %v", tc.ip, !tc.safe, tc.safe)
-		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,186 +36,106 @@ func TestDashboardHandler_Unauthenticated(t *testing.T) {
 	}
 }
 
-func TestDashboardHandler_Authenticated_Default(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
+func TestDashboardHandler_Success(t *testing.T) {
+	const userID = 1
+	now := time.Now()
+	defaultMetrics := []any{1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0}
+	defaultRow := []any{101, "CVE-2023-1234", "Test Description", 7.5, "CVSS:3.1/...", false,
+		now, now, "active", []string{}, "Test Notes",
+		0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"}
 
-	app := setupTestApp(t, mock)
-	userID := 1
-
-	req, _ := http.NewRequest("GET", "/dashboard", nil)
-	setSessionUser(t, app, req, userID, false)
-
-	// 1. Consolidated Metrics (12 columns)
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0))
-
-	// 2. CVE List (22 columns)
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}).AddRow(101, "CVE-2023-1234", "Test Description", 7.5, "CVSS:3.1/...", false,
-			time.Now(), time.Now(), "active", []string{}, "Test Notes",
-			0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"))
-
-	// 3. CISA Ransomware (1 column) - called inside the loop for each CVE
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
-		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, false))
-
-	// 4. CWE Distribution (3 columns)
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
-			AddRow("CWE-79", "Cross-site Scripting", 1))
-
-	// 5. RenderTemplate queries
-	expectBaseQueries(mock, userID)
-
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
+	tests := []struct {
+		name       string
+		target     string
+		filterArgs []any // follow the user ID in all three queries
+		metrics    []any
+		row        []any
+		ransomware bool
+	}{
+		{name: "Default", target: "/dashboard", metrics: defaultMetrics, row: defaultRow},
+		{name: "GlobalView", target: "/dashboard?all=true", metrics: defaultMetrics, row: defaultRow},
+		{name: "Search", target: "/dashboard?q=testsearch", filterArgs: []any{"%testsearch%"}, metrics: defaultMetrics, row: defaultRow},
+		// An unknown status is reset to empty, so the queries take no status argument.
+		{name: "InvalidStatus", target: "/dashboard?status=invalid", metrics: defaultMetrics, row: defaultRow},
+		{
+			name:       "AllWithStatus",
+			target:     "/dashboard?all=true&status=in_progress",
+			filterArgs: []any{"in_progress"},
+			metrics:    []any{1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0},
+			row: []any{101, "CVE-2023-1234", "Test Description", 7.5, "V", false,
+				now, now, "in_progress", []string{}, nil,
+				0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"},
+		},
+		{
+			name:       "Filters",
+			target:     "/dashboard?kev=true&status=in_progress&min_cvss=9.0&max_cvss=9.9&start_date=2023-01-01&end_date=2023-12-31",
+			filterArgs: []any{9.0, 9.9, "2023-01-01", "2023-12-31"},
+			metrics:    []any{1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0},
+			row: []any{101, "CVE-2023-9999", "Critical KEV", 9.8, "CVSS:3.1/...", true,
+				now, now, "in_progress", []string{}, "Notes",
+				0.9, "CWE-78", "OS Injection", 5, 10, "exploit", []byte("{}"), "Vendor", "Product", []byte("[]"), "P1"},
+			ransomware: true,
+		},
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("there were unfulfilled expectations: %s", err)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock, err := db.SetupTestDB()
+			if err != nil {
+				t.Fatalf("failed to setup mock db: %v", err)
+			}
+			defer mock.Close()
 
-func TestDashboardHandler_GlobalView(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
+			app := setupTestApp(t, mock)
+			req, _ := http.NewRequest("GET", tt.target, nil)
+			setSessionUser(t, app, req, userID, false)
 
-	app := setupTestApp(t, mock)
-	userID := 1
+			args := append([]any{userID}, tt.filterArgs...)
 
-	req, _ := http.NewRequest("GET", "/dashboard?all=true", nil)
-	setSessionUser(t, app, req, userID, false)
+			// 1. Consolidated Metrics (12 columns)
+			mock.ExpectQuery("SELECT.*COUNT.*total_cves.*kev_count.*critical_count.*in_progress_count.*sev_crit.*sev_high.*sev_med.*sev_low.*stat_active.*stat_prog.*stat_res.*stat_ign").
+				WithArgs(args...).
+				WillReturnRows(pgxmock.NewRows([]string{
+					"total_cves", "kev_count", "critical_count", "in_progress_count",
+					"sev_crit", "sev_high", "sev_med", "sev_low",
+					"stat_active", "stat_prog", "stat_res", "stat_ign",
+				}).AddRow(tt.metrics...))
 
-	// 1. Consolidated Metrics
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0))
+			// 2. CVE List (22 columns)
+			mock.ExpectQuery(regexp.QuoteMeta("SELECT c.id, c.cve_id, c.description, COALESCE(c.cvss_score, 0), c.vector_string, c.cisa_kev, c.published_date, c.updated_date, COALESCE(ucs.status, 'active') as status, COALESCE(c.\"references\", '{}'), ucn.notes, COALESCE(c.epss_score, 0), COALESCE(c.cwe_id, ''), COALESCE(c.cwe_name, ''), COALESCE(c.github_poc_count, 0), COALESCE(c.greynoise_hits, 0), COALESCE(c.greynoise_classification, ''), COALESCE(c.osv_data, '{}'), COALESCE(c.vendor, ''), COALESCE(c.product, ''), COALESCE(c.affected_products, '[]'), COALESCE(c.priority, 'P3') as priority")).
+				WithArgs(append(slices.Clone(args), 20, 0)...).
+				WillReturnRows(pgxmock.NewRows([]string{
+					"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
+					"published_date", "updated_date", "status", "references", "notes",
+					"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
+					"greynoise_classification", "osv_data", "vendor", "product",
+					"affected_products", "priority",
+				}).AddRow(tt.row...))
 
-	// 2. CVE List
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}).AddRow(101, "CVE-2023-1234", "Test Description", 7.5, "CVSS:3.1/...", false,
-			time.Now(), time.Now(), "active", []string{}, "Test Notes",
-			0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"))
+			// 3. CISA Ransomware
+			mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
+				WithArgs(pgxmock.AnyArg()).
+				WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, tt.ransomware))
 
-	// 3. CISA Ransomware
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
-		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, false))
+			// 4. CWE Distribution (3 columns)
+			mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
+				WithArgs(args...).
+				WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
+					AddRow(tt.row[12], tt.row[13], 1))
 
-	// 4. CWE Distribution
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
-			AddRow("CWE-79", "Cross-site Scripting", 1))
+			// 5. RenderTemplate queries
+			expectBaseQueries(mock, userID)
 
-	// 5. RenderTemplate queries
-	expectBaseQueries(mock, userID)
+			rr := httptest.NewRecorder()
+			app.DashboardHandler(rr, req)
 
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
-	}
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("there were unfulfilled expectations: %s", err)
-	}
-}
-
-func TestDashboardHandler_Search(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
-
-	app := setupTestApp(t, mock)
-	userID := 1
-
-	req, _ := http.NewRequest("GET", "/dashboard?q=testsearch", nil)
-	setSessionUser(t, app, req, userID, false)
-
-	// 1. Consolidated Metrics
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID, "%testsearch%").
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0))
-
-	// 2. CVE List
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, "%testsearch%", 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}).AddRow(101, "CVE-2023-1234", "Test Description", 7.5, "CVSS:3.1/...", false,
-			time.Now(), time.Now(), "active", []string{}, "Test Notes",
-			0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"))
-
-	// 3. CISA Ransomware
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
-		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, false))
-
-	// 4. CWE Distribution
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID, "%testsearch%").
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
-			AddRow("CWE-79", "Cross-site Scripting", 1))
-
-	// 5. RenderTemplate queries
-	expectBaseQueries(mock, userID)
-
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
-	}
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("there were unfulfilled expectations: %s", err)
+			if rr.Code != http.StatusOK {
+				t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Errorf("there were unfulfilled expectations: %s", err)
+			}
+		})
 	}
 }
 
@@ -289,67 +210,6 @@ func TestDashboardHandler_TeamView(t *testing.T) {
 	mock.ExpectQuery("(?is)SELECT t.id, t.name FROM teams t").
 		WithArgs(userID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "name"}).AddRow(teamID, "Team10"))
-
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
-	}
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("there were unfulfilled expectations: %s", err)
-	}
-}
-
-func TestDashboardHandler_Filters(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
-
-	app := setupTestApp(t, mock)
-	userID := 1
-
-	req, _ := http.NewRequest("GET", "/dashboard?kev=true&status=in_progress&min_cvss=9.0&max_cvss=9.9&start_date=2023-01-01&end_date=2023-12-31", nil)
-	setSessionUser(t, app, req, userID, false)
-
-	// 1. Consolidated Metrics
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID, 9.0, 9.9, "2023-01-01", "2023-12-31").
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0))
-
-	// 2. CVE List
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, 9.0, 9.9, "2023-01-01", "2023-12-31", 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}).AddRow(101, "CVE-2023-9999", "Critical KEV", 9.8, "CVSS:3.1/...", true,
-			time.Now(), time.Now(), "in_progress", []string{}, "Notes",
-			0.9, "CWE-78", "OS Injection", 5, 10, "exploit", []byte("{}"), "Vendor", "Product", []byte("[]"), "P1"))
-
-	// 3. CISA Ransomware
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
-		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, true))
-
-	// 4. CWE Distribution
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID, 9.0, 9.9, "2023-01-01", "2023-12-31").
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
-			AddRow("CWE-78", "OS Command Injection", 1))
-
-	// 5. RenderTemplate queries
-	expectBaseQueries(mock, userID)
 
 	rr := httptest.NewRecorder()
 	app.DashboardHandler(rr, req)
@@ -572,67 +432,6 @@ func TestRenderAJAX(t *testing.T) {
 	}
 }
 
-func TestDashboardHandler_AllWithStatus(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
-
-	app := setupTestApp(t, mock)
-	userID := 1
-
-	req, _ := http.NewRequest("GET", "/dashboard?all=true&status=in_progress", nil)
-	setSessionUser(t, app, req, userID, false)
-
-	// 1. Consolidated Metrics
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID, "in_progress").
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0))
-
-	// 2. CVE List
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, "in_progress", 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}).AddRow(101, "CVE-2023-1234", "Test Description", 7.5, "V", false,
-			time.Now(), time.Now(), "in_progress", []string{}, nil,
-			0.1, "CWE-79", "XSS", 1, 0, "", []byte("{}"), "Vendor", "Product", []byte("[]"), "P2"))
-
-	// 3. CISA Ransomware
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, cisa_ransomware FROM cves WHERE id = ANY($1)")).
-		WithArgs(pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "cisa_ransomware"}).AddRow(101, false))
-
-	// 4. CWE Distribution
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID, "in_progress").
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}).
-			AddRow("CWE-79", "XSS", 1))
-
-	// 5. RenderTemplate queries
-	expectBaseQueries(mock, userID)
-
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
-	}
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("there were unfulfilled expectations: %s", err)
-	}
-}
-
 func TestDashboardHandler_RedisCacheHit(t *testing.T) {
 	mock, err := db.SetupTestDB()
 	if err != nil {
@@ -818,52 +617,6 @@ func TestDashboardHandler_CWEError(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
-	}
-}
-
-func TestDashboardHandler_InvalidStatus(t *testing.T) {
-	mock, err := db.SetupTestDB()
-	if err != nil {
-		t.Fatalf("failed to setup mock db: %v", err)
-	}
-	defer mock.Close()
-
-	app := setupTestApp(t, mock)
-	userID := 1
-
-	req, _ := http.NewRequest("GET", "/dashboard?status=invalid", nil)
-	setSessionUser(t, app, req, userID, false)
-
-	// Status should be reset to empty, so query should look like default
-	mock.ExpectQuery("SELECT.*COUNT.*total_cves").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"total_cves", "kev_count", "critical_count", "in_progress_count",
-			"sev_crit", "sev_high", "sev_med", "sev_low",
-			"stat_active", "stat_prog", "stat_res", "stat_ign",
-		}).AddRow(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-
-	mock.ExpectQuery("SELECT c.id, c.cve_id").
-		WithArgs(userID, 20, 0).
-		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "cve_id", "description", "cvss_score", "vector_string", "cisa_kev",
-			"published_date", "updated_date", "status", "references", "notes",
-			"epss_score", "cwe_id", "cwe_name", "github_poc_count", "greynoise_hits",
-			"greynoise_classification", "osv_data", "vendor", "product",
-			"affected_products", "priority",
-		}))
-
-	mock.ExpectQuery("SELECT cwe_id, COALESCE.*MAX.*cwe_name.*COUNT").
-		WithArgs(userID).
-		WillReturnRows(pgxmock.NewRows([]string{"cwe_id", "max_cwe_name", "cnt"}))
-
-	expectBaseQueries(mock, userID)
-
-	rr := httptest.NewRecorder()
-	app.DashboardHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("expected status code %d, got %d", http.StatusOK, rr.Code)
 	}
 }
 
