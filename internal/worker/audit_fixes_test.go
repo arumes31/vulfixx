@@ -66,9 +66,10 @@ func TestRegexCacheIsBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before := regexCacheCost.Load()
+	regexCache.Clear() // an earlier run (-count=2) has cached the same patterns
+	regexCacheCost.Store(0)
 	compile("before-the-flood")
-	if grown := regexCacheCost.Load() - before; grown < int64(regexBaseCost+len("before-the-flood")) {
+	if grown := regexCacheCost.Load(); grown < int64(regexBaseCost+len("before-the-flood")) {
 		t.Errorf("a cached pattern counts only %d", grown)
 	}
 
