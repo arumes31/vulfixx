@@ -110,7 +110,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 	t.Run("RegistrationMailBudget", func(t *testing.T) {
 		ctx := context.Background()
 		app.Redis.Del(ctx, "reg_limit:127.0.0.1")
-		app.Redis.Set(ctx, resendEmailKey("victim@example.com"), resendEmailMaxAttempts, 30*time.Minute)
+		app.Redis.Set(ctx, verificationMailKey("victim@example.com"), mailAddressMaxAttempts, 30*time.Minute)
 		respCap, err := client.Get(ts.URL + "/captcha")
 		if err != nil {
 			t.Fatalf("failed to get captcha: %v", err)
@@ -119,7 +119,7 @@ func TestAuthFlow_FullLifecycle(t *testing.T) {
 
 		// No INSERT is expected: the account must not be touched either.
 		resp, err := client.PostForm(ts.URL+"/register", url.Values{
-			"email": {"Victim@example.com"}, "password": {password}, "password_confirm": {password}, "captcha": {"10"},
+			"email": {"Victim+tag@example.com"}, "password": {password}, "password_confirm": {password}, "captcha": {"10"},
 		})
 		if err != nil {
 			t.Fatalf("failed to post registration: %v", err)

@@ -503,6 +503,12 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(array_agg(team_id), '{}') FROM team_members WHERE user_id = $1", userID).Scan(&teamIDs); err != nil {
 		return false, err
 	}
+	// Lock the team rows first, like every other change of memberships. A join holds a
+	// share lock on its team until it commits, so this waits for it and the statements
+	// below see the new member instead of deleting a team someone just joined.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM teams WHERE id = ANY($1) ORDER BY id FOR UPDATE", teamIDs); err != nil {
+		return false, err
+	}
 	// Team rows the user wrote belong to the team: keep them by clearing their
 	// author, so the user delete below only cascades to personal rows.
 	if _, err := tx.Exec(ctx, `
@@ -518,12 +524,6 @@ func (a *App) deleteUser(ctx context.Context, userID int, keepAdmins bool) (bool
 	}
 	if res.RowsAffected() == 0 {
 		return false, nil
-	}
-	// Lock the team rows first. A join holds a key-share lock on its team until it
-	// commits, so this waits for it and the delete below (a new statement, hence a
-	// new snapshot) sees the new member instead of deleting a team someone just joined.
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM teams WHERE id = ANY($1) FOR UPDATE", teamIDs); err != nil {
-		return false, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM teams t WHERE t.id = ANY($1)
 		AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)`, teamIDs); err != nil {

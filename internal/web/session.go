@@ -251,9 +251,16 @@ func (a *App) EnforceConcurrentSessions(ctx context.Context, userID int, session
 	// ⚡ Bolt: Using strconv and concatenation instead of fmt.Sprintf to reduce allocation and reflection overhead
 	key := "user_sessions:" + strconv.Itoa(userID)
 	now := time.Now().Unix()
+	ctx = context.WithoutCancel(ctx) // a client that disconnects must not leave an untracked session
 
 	// Add/update current session ID with timestamp score
-	_, _ = a.Redis.ZAdd(ctx, key, redis.Z{Score: float64(now), Member: sessionID}).Result()
+	if err := a.Redis.ZAdd(ctx, key, redis.Z{Score: float64(now), Member: sessionID}).Err(); err != nil {
+		// Nothing could revoke an untracked session, so it must not live on.
+		// #nosec G706 -- userID is an integer
+		log.Printf("Error tracking session of user %d, ending it: %v", userID, err)
+		a.Redis.Del(ctx, sessionKeyPrefix+sessionID)
+		return
+	}
 
 	// Expire the user sessions ZSet key after 30 days of inactivity to prevent Redis memory leaks
 	_, _ = a.Redis.Expire(ctx, key, sessionMaxLifetime).Result()
@@ -270,9 +277,7 @@ func (a *App) EnforceConcurrentSessions(ctx context.Context, userID int, session
 		oldSessions, err := a.Redis.ZRange(ctx, key, 0, count-int64(maxSessions)-1).Result()
 		if err == nil {
 			for _, oldSessionID := range oldSessions {
-				_, _ = a.Redis.Del(ctx, sessionKeyPrefix+oldSessionID).Result()
-				// Remove from ZSet
-				_, _ = a.Redis.ZRem(ctx, key, oldSessionID).Result()
+				a.endSession(ctx, key, oldSessionID)
 			}
 		}
 	}
@@ -287,6 +292,7 @@ func (a *App) RevokeUserSessions(ctx context.Context, userID int, keepSessionID 
 	}
 	// ⚡ Bolt: Using strconv and concatenation instead of fmt.Sprintf to reduce allocation and reflection overhead
 	key := "user_sessions:" + strconv.Itoa(userID)
+	ctx = context.WithoutCancel(ctx) // the password is already changed: finish even if the client is gone
 	sessionIDs, err := a.Redis.ZRange(ctx, key, 0, -1).Result()
 	if err != nil {
 		// #nosec G706 -- userID is an integer
@@ -297,9 +303,18 @@ func (a *App) RevokeUserSessions(ctx context.Context, userID int, keepSessionID 
 		if sid == keepSessionID {
 			continue
 		}
-		_, _ = a.Redis.Del(ctx, sessionKeyPrefix+sid).Result()
-		_, _ = a.Redis.ZRem(ctx, key, sid).Result()
+		a.endSession(ctx, key, sid)
 	}
+}
+
+// endSession deletes a session. It stays in the user's set when that fails, so the next
+// revocation finds it again.
+func (a *App) endSession(ctx context.Context, userSessionsKey, sessionID string) {
+	if err := a.Redis.Del(ctx, sessionKeyPrefix+sessionID).Err(); err != nil {
+		log.Printf("Error deleting a session of %s: %v", userSessionsKey, err) // #nosec G706 -- the key holds an integer
+		return
+	}
+	_ = a.Redis.ZRem(ctx, userSessionsKey, sessionID).Err()
 }
 
 // untrackSession removes a session from the user's concurrent-session set,

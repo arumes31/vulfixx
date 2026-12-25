@@ -219,9 +219,14 @@ func TestVerifyEmailHandler(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to hash password: %v", err)
 	}
-	post := func(password string) string {
+	post := func(password string, verifies bool) string {
 		mock.ExpectQuery("SELECT password_hash FROM users WHERE email_verify_token").WithArgs("valid-token").
 			WillReturnRows(pgxmock.NewRows([]string{"password_hash"}).AddRow(hash))
+		if verifies {
+			mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
+				WithArgs("valid-token").
+				WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+		}
 		req := confirmPost("/verify-email", "valid-token")
 		req.Form = url.Values{"token": {"valid-token"}, "password": {password}}
 		rr := httptest.NewRecorder()
@@ -234,13 +239,10 @@ func TestVerifyEmailHandler(t *testing.T) {
 
 	// Someone else registered the address: the mailbox owner does not know that password,
 	// so the account stays unverified (no UPDATE is expected) and the form is shown again.
-	if body := post("another-password"); !strings.Contains(body, `role="alert"`) || !strings.Contains(body, `value="valid-token"`) {
+	if body := post("another-password", false); !strings.Contains(body, `role="alert"`) || !strings.Contains(body, `value="valid-token"`) {
 		t.Error("a wrong password should show the form again with an error")
 	}
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE users SET is_email_verified = TRUE, email_verify_token = NULL WHERE email_verify_token = $1")).
-		WithArgs("valid-token").
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-	if body := post("owner-password"); !strings.Contains(body, "Email verified successfully") {
+	if body := post("owner-password", true); !strings.Contains(body, "Email verified successfully") {
 		t.Error("the right password should verify the account")
 	}
 

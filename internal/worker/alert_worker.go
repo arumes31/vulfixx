@@ -105,7 +105,10 @@ func getPatternRegex(pattern string) (*regexp.Regexp, error) {
 		return nil, errors.New("regex pattern is too large: use fewer counted repetitions or Unicode classes")
 	}
 
-	re, err := regexp.Compile(pattern)
+	// A pattern that starts with ^ also gets a "one-pass" program, which copies the next
+	// character class into every ^ or group before it: megabytes that patternCost does not
+	// see. The empty group in front turns that off and does not change what matches.
+	re, err := regexp.Compile("(?:)" + pattern)
 	if err == nil {
 		cacheRegex(pattern, re, cost)
 	}

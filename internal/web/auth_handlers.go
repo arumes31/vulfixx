@@ -354,9 +354,8 @@ func (a *App) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A registration mails the address, so it shares the budget of the resend forms. The
-	// count does not depend on whether an account exists, so the message reveals nothing.
-	if limited, err := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
+	// The count does not depend on whether an account exists, so the message reveals nothing.
+	if limited, err := a.reserveVerificationMail(r, email); limited {
 		msg := "Too many registration attempts for this address. Please try again in 30 minutes."
 		if err != nil {
 			msg = "Registration is temporarily unavailable. Please try again later."
@@ -447,8 +446,7 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Per-email rate limit: 3 attempts per 30 mins
-	if limited, _ := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
+	if limited, _ := a.reserveVerificationMail(r, email); limited {
 		log.Printf("Email rate limit hit for resend: %s", security.MaskEmail(email)) // #nosec G706
 		a.RenderTemplate(w, r, "login.html", map[string]interface{}{"Message": "If this email is registered and unverified, a new verification link will be sent."})
 		return
@@ -494,16 +492,29 @@ func (a *App) ResendVerificationHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 const (
-	resendIPMaxAttempts    = 5
-	resendEmailMaxAttempts = 3
+	resendIPMaxAttempts = 5
+	// Verification mails to one address per 30 minutes: from one network, and in total. The
+	// total is higher, so that one network cannot use up the budget of someone else's address.
+	mailNetworkMaxAttempts = 3
+	mailAddressMaxAttempts = 10
 )
+
+// reserveVerificationMail counts a mail that a registration or a resend form sends to email.
+func (a *App) reserveVerificationMail(r *http.Request, email string) (bool, error) {
+	key := verificationMailKey(email)
+	networkKey := key + ":" + rateLimitSubject(a.GetClientIP(r))
+	return a.reserveAttempts(r.Context(), 30*time.Minute, []string{networkKey, key}, []int{mailNetworkMaxAttempts, mailAddressMaxAttempts})
+}
 
 func resendIPKey(clientIP string) string {
 	return "resend_limit:" + rateLimitSubject(clientIP)
 }
 
-func resendEmailKey(email string) string {
-	sum := sha256.Sum256([]byte(auth.NormalizeEmail(email)))
+func verificationMailKey(email string) string {
+	// user+tag@ usually reaches the same mailbox as user@.
+	local, domain, _ := strings.Cut(auth.NormalizeEmail(email), "@")
+	local, _, _ = strings.Cut(local, "+")
+	sum := sha256.Sum256([]byte(local + "@" + domain))
 	return "resend_email_limit:" + hex.EncodeToString(sum[:])
 }
 
@@ -584,8 +595,7 @@ func (a *App) ResendVerificationInlineHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Per-email rate limit: 3 / 30 minutes.
-	if limited, _ := a.reserveAttempts(r.Context(), 30*time.Minute, []string{resendEmailKey(email)}, []int{resendEmailMaxAttempts}); limited {
+	if limited, _ := a.reserveVerificationMail(r, email); limited {
 		a.SendResponse(w, r, true, genericMsg, "", "")
 		return
 	}

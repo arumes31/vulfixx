@@ -475,6 +475,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnError(fmt.Errorf("not member"))
@@ -490,6 +492,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow("owner"))
@@ -509,6 +513,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			activeTeamID: 20,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow("member"))
@@ -531,6 +537,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			activeTeamID: 10,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow("member"))
@@ -552,6 +560,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow("member"))
@@ -570,6 +580,8 @@ func TestLeaveTeamHandler(t *testing.T) {
 			userID: 1,
 			mockExpect: func(mock pgxmock.PgxPoolIface) {
 				mock.ExpectBegin()
+				mock.ExpectExec("SELECT 1 FROM teams WHERE id = \\$1 FOR UPDATE").WithArgs(10).
+					WillReturnResult(pgxmock.NewResult("SELECT", 1))
 				mock.ExpectQuery("SELECT role FROM team_members .* FOR UPDATE").
 					WithArgs(10, 1).
 					WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow("member"))

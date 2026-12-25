@@ -29,7 +29,8 @@ Changes since the end of November 2026.
 - **Upgrade note:** `ENCRYPTION_KEY` now protects TOTP secrets and webhook URLs. Changing it makes them unreadable. ([#1129], [#1137])
 - **Upgrade note:** everyone has to sign in once after the update. A session now ends 30 days after the login, and older sessions do not record when that was.
 - Verification links ask for the password of the registration. If you no longer know it, register again.
-- Team invite codes are visible to owners only. If a team has lost its last owner, its longest-standing member becomes the owner.
+- **Upgrade note:** team owners should create a new invite code once. Until now every member could see the code, so former members may still know it.
+- Team invite codes are visible to owners only, and owners see the email addresses of their members. If a team has lost its last owner, its longest-standing member becomes the owner.
 - Verification and email change links open a confirmation page. Only its button changes anything. ([#1129])
 - Verification links expire after 7 days. ([#1137])
 - Alerts above 50 per hour move to the daily digest and are no longer dropped. ([#1138])
@@ -58,7 +59,7 @@ Changes since the end of November 2026.
 
 - A session that was revoked during a running request stays revoked.
 - Alert filters whose `regex:` patterns compile to a very large program are refused. A stored filter above the limit no longer matches; save it again in a shorter form.
-- Registrations of one address share the mail limit of "resend verification": 3 per 30 minutes.
+- Registrations and "resend verification" share a mail limit for each address: 3 per 30 minutes from one network, 10 in total.
 - Buffered digests go to the current address of the account, not to the one it had when the alert was found.
 - The client address is read correctly behind proxies that add their own `X-Forwarded-For` line, such as HAProxy.
 - Webhooks to IPv6 addresses outside the global unicast range are refused.

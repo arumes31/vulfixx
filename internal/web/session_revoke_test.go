@@ -88,6 +88,39 @@ func TestRevokedSessionStaysRevoked(t *testing.T) {
 	}
 }
 
+// A client that disconnects during login or password change must not leave a session
+// behind that nothing can revoke.
+func TestSessionTrackingSurvivesDisconnect(t *testing.T) {
+	mock, err := db.SetupTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	app, cookie := redisSessionApp(t, mock)
+	ctx := context.Background()
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+
+	app.Redis.Del(ctx, "user_sessions:1")
+	app.EnforceConcurrentSessions(gone, 1, cookie.Value)
+	if n := app.Redis.ZCard(ctx, "user_sessions:1").Val(); n != 1 {
+		t.Fatalf("%d sessions tracked, want 1", n)
+	}
+	app.RevokeUserSessions(gone, 1, "")
+	if n := app.Redis.Exists(ctx, sessionKeyPrefix+cookie.Value, "user_sessions:1").Val(); n != 0 {
+		t.Error("the session was not revoked")
+	}
+
+	// A session that cannot be tracked is ended.
+	_, cookie = redisSessionApp(t, mock)
+	app.Redis.Set(ctx, sessionKeyPrefix+cookie.Value, "x", time.Minute)
+	app.Redis.Set(ctx, "user_sessions:1", "not a sorted set", time.Minute)
+	app.EnforceConcurrentSessions(ctx, 1, cookie.Value)
+	if app.Redis.Exists(ctx, sessionKeyPrefix+cookie.Value).Val() != 0 {
+		t.Error("an untracked session stays signed in")
+	}
+}
+
 // The 2FA step must not carry over the values of the session the login came with.
 func TestLogin_TOTPStepStartsEmptySession(t *testing.T) {
 	mock, err := db.SetupTestDB()

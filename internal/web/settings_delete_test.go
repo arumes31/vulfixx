@@ -341,6 +341,7 @@ func expectDeleteUser(mock pgxmock.PgxPoolIface, userID int, keepAdmins bool, de
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(array_agg\\(team_id\\)").WithArgs(userID).
 		WillReturnRows(pgxmock.NewRows([]string{"team_ids"}).AddRow([]int32{7}))
+	mock.ExpectExec("SELECT 1 FROM teams WHERE id = ANY\\(\\$1\\) ORDER BY id FOR UPDATE").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("SELECT", 1))
 	mock.ExpectExec("UPDATE assets SET user_id = NULL").WithArgs(userID, keepAdmins).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	del := mock.ExpectExec("DELETE FROM users WHERE id =").WithArgs(userID, keepAdmins)
 	if delErr != nil {
@@ -353,7 +354,6 @@ func expectDeleteUser(mock pgxmock.PgxPoolIface, userID int, keepAdmins bool, de
 		mock.ExpectRollback()
 		return
 	}
-	mock.ExpectExec("SELECT 1 FROM teams WHERE id = ANY\\(\\$1\\) FOR UPDATE").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("SELECT", 1))
 	mock.ExpectExec("DELETE FROM teams").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("DELETE", 0))
 	mock.ExpectExec("UPDATE team_members m SET role = 'owner'").WithArgs([]int32{7}).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	mock.ExpectCommit()

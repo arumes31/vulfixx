@@ -352,6 +352,12 @@ func (a *App) LeaveTeamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// The team row is locked first, like every other change of memberships: an owner who
+	// deletes the account now must not pick this member as the next owner.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM teams WHERE id = $1 FOR UPDATE", teamID); err != nil {
+		a.SendResponse(w, r, false, "", "", "Internal server error")
+		return
+	}
 	// Prevent orphaning: Check if user is the last owner with FOR UPDATE
 	var role string
 	err = tx.QueryRow(ctx, "SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR UPDATE", teamID, userID).Scan(&role)

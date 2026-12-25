@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,21 +33,55 @@ func TestPatternRegexRejectsLargePrograms(t *testing.T) {
 }
 
 // Distinct user patterns must not grow the cache without limit, nor block it for good.
-func TestRegexCacheIsBounded(t *testing.T) {
-	for i := range 2 * maxRegexCacheCost / 3000 {
-		if _, err := getPatternRegex(strings.Repeat(`[a-c]`, 390) + strconv.Itoa(i)); err != nil {
+// regexp keeps 6 MB for such a pattern when it builds its one-pass program.
+func TestPatternRegexAnchoredStaysSmall(t *testing.T) {
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	var kept []*regexp.Regexp
+	for i := range 20 {
+		re, err := getPatternRegex("(?i)" + strings.Repeat("^", 980) + `\pL` + strconv.Itoa(i) + "$")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if c := regexCacheCost.Load(); c > maxRegexCacheCost+maxPatternCost+regexBaseCost {
-			t.Fatalf("cache cost %d exceeds the limit", c)
+		if !re.MatchString("x"+strconv.Itoa(i)) || re.MatchString(" x"+strconv.Itoa(i)) {
+			t.Error("the anchors no longer work")
+		}
+		kept = append(kept, re)
+	}
+	if grown := int64(heap()) - int64(before); grown > 20<<20 {
+		t.Errorf("20 anchored patterns take %d MB", grown>>20)
+	}
+	runtime.KeepAlive(kept)
+}
+
+func TestRegexCacheIsBounded(t *testing.T) {
+	compile := func(pattern string) {
+		t.Helper()
+		if _, err := getPatternRegex(pattern); err != nil {
+			t.Fatal(err)
 		}
 	}
-	re, err := getPatternRegex("after-the-flood")
-	if err != nil {
-		t.Fatal(err)
+	before := regexCacheCost.Load()
+	compile("before-the-flood")
+	if grown := regexCacheCost.Load() - before; grown < int64(regexBaseCost+len("before-the-flood")) {
+		t.Errorf("a cached pattern counts only %d", grown)
 	}
-	if cached, _ := regexCache.Load("after-the-flood"); cached != re {
+
+	regexCacheCost.Store(maxRegexCacheCost)
+	compile("after-the-flood")
+	if _, ok := regexCache.Load("before-the-flood"); ok {
+		t.Error("a full cache keeps its entries")
+	}
+	if _, ok := regexCache.Load("after-the-flood"); !ok {
 		t.Error("new patterns are no longer cached")
+	}
+	if c := regexCacheCost.Load(); c > maxPatternCost {
+		t.Errorf("cost after the restart = %d", c)
 	}
 }
 
